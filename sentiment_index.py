@@ -2,7 +2,7 @@
 # -*- coding: utf-8 -*-
 """sentiment_index.py — 自訂多空評分指標（2026-10-16 新增）
 
-使用者自訂的六項指標，每項 5 / 10 / 15 分，合計 30 ~ 90 分（基準 60 分）：
+使用者自訂的七項指標，每項 5 / 10 / 15 分，合計 35 ~ 100 分（基準 65 分）：
 
   1. 最新費半表現        費城半導體指數（^SOX）單日漲跌幅
                          [2026-11-06] 自「美股前 20 大平均漲跌 ±3%」改為：
@@ -18,14 +18,20 @@
   6. 最新 NVDA 收盤表現  NVDA 單日漲跌幅（Yahoo NVDA 日線）
                          [2026-11-20] 漲 > 3% → 15 分；跌 > 3% → 5 分；
                          ±3% 之間 → 10 分
+  7. 最新費半盤後交易    費城半導體指數盤後交易漲跌幅（Yahoo ^SOX 分 K 含盤後）
+                         [2026-12-01] 漲 > 5% → 10 分；其餘 → 5 分
 
-判定：合計 > 70 → 建議做多 🔴；< 60 → 建議做空 🟢；60 ~ 70 → 觀望 ⚪
+判定：合計 > 75 → 建議做多 🔴；< 65 → 建議做空 🟢；65 ~ 75 → 觀望 ⚪
       [2026-11-20] 項數 5→6 使中性合計 50→60，門檻同步 +10 以維持
       「中性觀望」設計語意（原 >60 做多／<50 做空）
+      [2026-12-01] 項數 6→7（新增費半盤後，中性值 5）使中性合計 60→65，
+      門檻同步調整（原 >70 做多／<60 做空）
 比對：11:30 以台指期（TXF）漲跌比對方向命中率（見 format_hitrate_section）
 
 資料來源（皆免 API key）：
   - 費半指數：          Yahoo spark v8（^SOX 日線，一次請求）
+  - 費半盤後：          Yahoo chart v8（^SOX 5 分 K＋includePrePost，
+                        取 16:00 ET 後最後成交價 vs 常規收盤）
   - CPI / 非農：        TradingView 經濟行事曆（含 forecast / actual）
   - 布蘭特油價：        Yahoo BZ=F 日線（最新收盤 vs 前一交易日漲跌幅）
   - 前一日台股：        證交所 FMTQIK（發行量加權股價指數＋漲跌點數），Yahoo ^TWII 備援
@@ -53,10 +59,11 @@ TPE = ZoneInfo('Asia/Taipei') if ZoneInfo else timezone(timedelta(hours=8))
 # ── 常數 ────────────────────────────────────────────────────────────
 STATE_FILE = 'sentiment_index_state.json'
 SCORE_BEAR, SCORE_NEUTRAL, SCORE_BULL = 5, 10, 15
-BASE_TOTAL = 60                  # 中性基準（僅用於顯示；[2026-11-20] 5→6 項 50→60）
-BULL_THRESHOLD = 70              # 總分 > 70 → 建議做多（[2026-11-20] 隨項數 +10）
-BEAR_THRESHOLD = 60              # 總分 < 60 → 建議做空；60 ~ 70 → 觀望
-TOTAL_MAX = 90                   # [2026-11-20] 5→6 項 75→90
+BASE_TOTAL = 65                  # 中性基準（僅用於顯示；[2026-12-01] 6→7 項 60→65，
+                                 # 新項「費半盤後」中性值為 5）
+BULL_THRESHOLD = 75              # 總分 > 75 → 建議做多（[2026-12-01] 隨項數調整）
+BEAR_THRESHOLD = 65              # 總分 < 65 → 建議做空；65 ~ 75 → 觀望
+TOTAL_MAX = 100                  # [2026-12-01] 6→7 項 90→100（六項 15 分＋盤後 10 分）
 SENTI_MAX_AGE_DAYS = 45          # CPI / 非農：約 1.5 個月，確保月度指標下次公布前仍有效
 HISTORY_MAX = 60                 # 命中率歷史保留筆數
 HIT_STATS_N = 10                 # 顯示近 N 次命中率
@@ -67,6 +74,12 @@ SOX_INDEX_SYMBOL = '^SOX'        # 費城半導體指數（第 1 項計分來源
 SOX_MOVEMENT_THRESHOLD_PCT = 5.0 # 費半指數單日漲跌幅門檻（%）
 NVDA_SYMBOL = 'NVDA'             # 輝達（第 6 項計分來源，2026-11-20 新增）
 NVDA_MOVEMENT_THRESHOLD_PCT = 3.0  # NVDA 單日漲跌幅門檻（%）
+# ── 第 7 項：費半盤後交易（2026-12-01 新增）────────────────────────
+SOX_POST_THRESHOLD_PCT = 5.0     # 盤後漲幅門檻（%）：漲 > 5% → 10 分
+SOX_POST_BULL_SCORE = 10         # 盤後漲 > 5% 的分數
+SOX_POST_OTHER_SCORE = 5         # 其餘（含跌、平盤、無資料）的分數
+YAHOO_CHART_URL = ('https://query1.finance.yahoo.com/v8/finance/chart/'
+                   '%5ESOX')     # ^SOX 分 K（含盤後）
 
 _UA = ('Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 '
        '(KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36')
@@ -413,6 +426,84 @@ def score_nvda(data: Dict) -> Tuple[int, str]:
     return SCORE_NEUTRAL, f'NVDA 漲跌 {pct:+.2f}%（±3% 之間）'
 
 
+# ── 7. 費半盤後交易（^SOX 盤後漲跌幅，2026-12-01 新增）────────────
+def fetch_sox_afterhours() -> Dict:
+    """費城半導體指數最新盤後交易價與漲跌幅
+
+    Yahoo chart v8：^SOX 5 分 K＋includePrePost。
+    08:00 台北時（＝美東 19:00，冬令）美股盤後交易（16:00~20:00 ET）進行中，
+    以「盤後最後成交價 vs 當日常規收盤（16:00 前）」計算盤後漲跌幅。
+    """
+    out = {'symbol': SOX_INDEX_SYMBOL, 'label': '費半盤後交易', 'date': None,
+           'post_price': None, 'reg_close': None, 'pct': None,
+           'post_time': None, 'source': None, 'error': None}
+    try:
+        resp = requests.get(YAHOO_CHART_URL,
+                            params={'range': '1d', 'interval': '5m',
+                                    'includePrePost': 'true'},
+                            headers={'User-Agent': _UA}, timeout=25)
+        resp.raise_for_status()
+        res = (resp.json().get('chart') or {}).get('result') or []
+        d = res[0] if res else {}
+    except Exception as e:
+        out['error'] = f'Yahoo ^SOX chart {type(e).__name__}: {e}'
+        return out
+
+    meta = d.get('meta') or {}
+    if not meta.get('hasPrePostMarketData', True):
+        pass  # 欄位僅供參考，仍嘗試解析
+    ts = d.get('timestamp') or []
+    closes = (((d.get('indicators') or {}).get('quote') or [{}])[0].get('close')) or []
+    off = float(meta.get('gmtoffset') or -18000)
+    reg_close, post_price, post_ts = None, None, None
+    for t, c in zip(ts, closes):
+        if not c:
+            continue
+        et = _ts_to_dt(t)
+        if et is None:
+            continue
+        hms = (et + timedelta(seconds=off)).strftime('%H:%M')
+        if hms >= '16:00':
+            if post_ts is None or t > post_ts:
+                post_price, post_ts, post_time_hm = float(c), t, hms
+        else:
+            reg_close = float(c)
+    if reg_close is None:
+        # 常規收盤備援：meta.regularMarketPrice（即常規時段最後價）
+        reg_close = meta.get('regularMarketPrice')
+        reg_close = float(reg_close) if reg_close else None
+    if reg_close is None or post_price is None:
+        out['error'] = '無盤後資料（Yahoo 未回應盤後成交或常規收盤缺漏）'
+        return out
+    if post_price <= 0 or reg_close <= 0:
+        out['error'] = '盤後價或常規收盤無效（≤0）'
+        return out
+    dt = _ts_to_dt(post_ts) if post_ts else None
+    out.update({
+        'post_price': post_price, 'reg_close': reg_close,
+        'pct': (post_price / reg_close - 1) * 100,
+        'date': dt.astimezone(TPE).strftime('%Y-%m-%d') if dt else None,
+        'post_time': f"{post_time_hm} ET",
+        'source': 'Yahoo Finance ^SOX 盤後交易（5 分 K）',
+    })
+    return out
+
+
+def score_sox_afterhours(data: Dict) -> Tuple[int, str]:
+    """費半盤後交易漲跌幅計分（[2026-12-01] 使用者指定規格）：
+       漲 > 5% → 10 分；其餘（含跌、平盤、無資料）→ 5 分
+    """
+    pct = (data or {}).get('pct')
+    if pct is None:
+        return (SOX_POST_OTHER_SCORE,
+                '無法取得費半盤後資料（歸為「其餘」）')
+    if pct > SOX_POST_THRESHOLD_PCT:
+        return SOX_POST_BULL_SCORE, f'費半盤後漲 {pct:+.2f}%（漲逾 5%）'
+    return (SOX_POST_OTHER_SCORE,
+            f'費半盤後漲跌 {pct:+.2f}%（未漲逾 5%）')
+
+
+
 # ── 4. 國際油價（Brent 布蘭特，單日漲跌幅 ±3%）───────────────────
 def _ts_to_dt(ts) -> Optional[datetime]:
     """Yahoo spark 時間戳（秒或毫秒）→ UTC datetime"""
@@ -500,9 +591,10 @@ def fetch_oil_spot() -> List[Dict]:
 
 # ── 主流程 ──────────────────────────────────────────────────────────
 def decide_direction(total: Optional[int]) -> Optional[str]:
-    """依合計分數決定建議方向：> 70 → 做多；< 60 → 做空；60 ~ 70 → 觀望
+    """依合計分數決定建議方向：> 75 → 做多；< 65 → 做空；65 ~ 75 → 觀望
 
     [2026-11-20] 項數 5→6 使中性合計 50→60，門檻同步 +10。
+    [2026-12-01] 項數 6→7（費半盤後，中性值 5）使中性合計 60→65，門檻同步調整。
     """
     if total is None:
         return None
@@ -514,7 +606,7 @@ def decide_direction(total: Optional[int]) -> Optional[str]:
 
 
 def fetch_sentiment_index(run_time: Optional[datetime] = None) -> Dict:
-    """計算自訂多空評分指標（六項，[2026-11-20] 新增 NVDA）"""
+    """計算自訂多空評分指標（七項，[2026-12-01] 新增費半盤後）"""
     run_time = run_time or now_tpe()
     idx = {'run_time': run_time.strftime('%Y-%m-%d %H:%M'),
            'date': run_time.strftime('%Y-%m-%d'),
@@ -556,6 +648,12 @@ def fetch_sentiment_index(run_time: Optional[datetime] = None) -> Dict:
     s, why = score_nvda(nvda)
     idx['items'].append({'key': 'nvda', 'name': '最新 NVDA 收盤表現',
                          'score': s, 'why': why, 'data': nvda})
+
+    # 7. 最新費半盤後交易（[2026-12-01] 新增，漲 > 5% → 10 分／其餘 5 分）
+    sox_post = fetch_sox_afterhours()
+    s, why = score_sox_afterhours(sox_post)
+    idx['items'].append({'key': 'sox_post', 'name': '最新費半盤後交易',
+                         'score': s, 'why': why, 'data': sox_post})
 
     idx['oil_spot'] = fetch_oil_spot()
 
@@ -646,7 +744,7 @@ def evaluate_signal(date_str: str, ref: float, last: float,
     """依 08:00 建議方向計算當日命中結果（不寫檔）
 
     命中定義：建議做多且台指期上漲，或建議做空且台指期下跌；
-    觀望（60 ~ 70 分）不列入命中率。
+    觀望（65 ~ 75 分）不列入命中率。
 
     [2026-10-22] 模擬損益改為使用者指定規格（由 stock_monitor 傳入 sim）：
       多單 5 口、停損 20 點；空單 2 口、停損 50 點；單向最大虧損 5,000 元
@@ -728,7 +826,7 @@ def format_section(idx: Dict) -> str:
 
     section += f"🗓 資料截止：{idx.get('run_time', '—')}（台灣時間）\n\n"
     emoji = {'us': '1️⃣', 'cpi': '2️⃣', 'nfp': '3️⃣', 'oil': '4️⃣', 'tw': '5️⃣',
-             'nvda': '6️⃣'}
+             'nvda': '6️⃣', 'sox_post': '7️⃣'}
     for it in idx['items']:
         key, data = it['key'], it.get('data') or {}
         section += f"{emoji.get(key, '▪️')} <b>{it['name']}</b>\n"
@@ -782,6 +880,18 @@ def format_section(idx: Dict) -> str:
             else:
                 section += (f"   ⚠️ {html.escape(str(data.get('error') or '無 NVDA 資料'))[:120]}"
                             f"（視為 10 分）\n")
+        elif key == 'sox_post':
+            if data.get('pct') is not None:
+                date_disp = data.get('date') or '最新交易日'
+                pt = data.get('post_time') or ''
+                section += (f"   {date_disp} 盤後 <b>{data['post_price']:,.2f}</b>"
+                            f"（{pt}；漲跌幅 <b>{data['pct']:+.2f}%</b>，"
+                            f"常規收盤 {data['reg_close']:,.2f}）\n")
+                if data.get('source'):
+                    section += f"   來源：{html.escape(str(data['source']))}\n"
+            else:
+                section += (f"   ⚠️ {html.escape(str(data.get('error') or '無費半盤後資料'))[:120]}"
+                            f"（視為 5 分）\n")
         section += f"   → 判定：{html.escape(it['why'])} → <b>{_score_label(it['score'])}</b>\n\n"
 
     spot = idx.get('oil_spot') or []
@@ -806,9 +916,10 @@ def format_section(idx: Dict) -> str:
         section += f"（{st['hits']}/{st['total']}）\n"
     section += "🕦 11:30 台股推播將以台指期比對方向命中率\n"
     section += f"{'='*40}\n"
-    section += ("📐 評分：費半指數漲跌 ±5%｜CPI｜非農｜Brent 布蘭特油價｜前一日台股｜NVDA 漲跌 ±3%，"
-                "各 5/10/15 分（合計 30~90）\n")
-    section += "📋 來源: Yahoo Finance（^SOX / NVDA / BZ=F） / TradingView 經濟行事曆 / 台灣證交所\n"
+    section += ("📐 評分：費半指數漲跌 ±5%｜CPI｜非農｜Brent 布蘭特油價｜前一日台股｜NVDA 漲跌 ±3%｜"
+                "費半盤後漲 &gt;5%→10 分／其餘 5 分，各 5/10/15 分（合計 35~100）\n")
+    section += ("📋 來源: Yahoo Finance（^SOX / ^SOX 盤後 / NVDA / BZ=F） / "
+                "TradingView 經濟行事曆 / 台灣證交所\n")
     section += "🔴 偏多 ／ 🟢 偏空（台股慣例）\n"
     return section
 
@@ -851,7 +962,7 @@ def format_hitrate_section(taifex: Dict, run_time: Optional[datetime] = None,
     elif rec and rec.get('hit') is False:
         lines.append("　❌ <b>未命中</b>（方向相反）")
     else:
-        lines.append("　⚪ 觀望（60 ~ 70 分），不列入命中率")
+        lines.append("　⚪ 觀望（65 ~ 75 分），不列入命中率")
     if rec and rec.get('pnl') is not None:
         pnl = rec['pnl']
         side = (sim or {}).get('long' if direction == '做多' else 'short') or {}
