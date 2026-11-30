@@ -59,11 +59,10 @@ TPE = ZoneInfo('Asia/Taipei') if ZoneInfo else timezone(timedelta(hours=8))
 # ── 常數 ────────────────────────────────────────────────────────────
 STATE_FILE = 'sentiment_index_state.json'
 SCORE_BEAR, SCORE_NEUTRAL, SCORE_BULL = 5, 10, 15
-BASE_TOTAL = 65                  # 中性基準（僅用於顯示；[2026-12-01] 6→7 項 60→65，
-                                 # 新項「費半盤後」中性值為 5）
-BULL_THRESHOLD = 75              # 總分 > 75 → 建議做多（[2026-12-01] 隨項數調整）
-BEAR_THRESHOLD = 65              # 總分 < 65 → 建議做空；65 ~ 75 → 觀望
-TOTAL_MAX = 100                  # [2026-12-01] 6→7 項 90→100（六項 15 分＋盤後 10 分）
+BASE_TOTAL = 50                  # 中性基準（僅用於顯示；維持原始標準，不隨項數調整）
+BULL_THRESHOLD = 60              # 總分 > 60 → 建議做多
+BEAR_THRESHOLD = 50              # 總分 < 50 → 建議做空；50 ~ 60 → 觀望
+TOTAL_MAX = 75                   # 滿分基準維持原始標準
 SENTI_MAX_AGE_DAYS = 45          # CPI / 非農：約 1.5 個月，確保月度指標下次公布前仍有效
 HISTORY_MAX = 60                 # 命中率歷史保留筆數
 HIT_STATS_N = 10                 # 顯示近 N 次命中率
