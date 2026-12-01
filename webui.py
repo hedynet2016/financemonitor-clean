@@ -1176,7 +1176,7 @@ def tasks_view():
         <small class="text-muted ms-2">{tw_mkt.get('start_hour',9):02d}:{tw_mkt.get('start_minute',0):02d} - {tw_mkt.get('end_hour',13):02d}:{tw_mkt.get('end_minute',30):02d} (Asia/Taipei)</small>
       </div>
       <div><small class="text-muted">來源：證交所 MIS 即時行情（範圍固定為下方監控清單，量價即時、每半小時重排）</small></div>
-      <div class="mt-1"><small class="text-muted">推播內容：個股/ETF 成交量排行 ＋ 跌幅排行（監控標的、跌幅 &gt;3%）＋ 台指期（09:30-11:30 附小台損益試算：多單 5 口停損 20 點、空單 2 口停損 50 點，單向最大虧損 5,000 元）；即時來源三層架構（2026-11-25）：① 證交所 MIS（退避重試 3 次）→ ② <b>富果行情 API</b>（免費 REST，MIS 覆蓋率 &lt;90% 時啟用）→ ③ Yahoo/證交所 OpenAPI 前日收盤（推播標註「備援，非即時」警示）；診斷端點 <code>/api/fugle-test</code></small></div>
+      <div class="mt-1"><small class="text-muted">推播內容：個股/ETF 成交量排行 ＋ 跌幅排行（監控標的、跌幅 &gt;3%）＋ 台指期（09:30-11:30 附小台損益試算：多單 5 口停損 20 點、空單 2 口停損 50 點，單向最大虧損 5,000 元）；即時來源四層架構（2026-12-02 修正）：① 證交所 MIS（cookie 預熱＋退避重試 4 次）→ ② <b>富果行情 API</b>（免費 REST，成交量讀取 total.tradeVolume）→ ③ 當日成功快取（最長 120 分鐘，標註「非即時」）→ ④ Yahoo/證交所 OpenAPI 前日收盤（推播標註「備援，非即時」警示）；診斷端點 <code>/api/stock-test</code>、<code>/api/fugle-test</code>、<code>/api/tw-realtime-diag</code></small></div>
       <div class="mt-2"><small class="text-muted">監控標的（排行範圍固定於此）：</small></div>
       <div><small class="text-muted">{len(tw_stocks)} 個股：</small><br><code>{" ".join([s.replace('.TWO','').replace('.TW','') for s in tw_stocks])}</code></div>
       <div class="mt-1"><small class="text-muted">{len(tw_etfs)} ETF：</small><br><code>{" ".join([s.replace('.TWO','').replace('.TW','') for s in tw_etfs])}</code></div>
@@ -2011,8 +2011,35 @@ def api_fugle_test():
             "name": d.get("name"), "last": last.get("price") or d.get("closePrice"),
             "prev_close": d.get("previousClose"), "change": d.get("change"),
             "change_pct": d.get("changePercent"),
-            "traded_volume_shares": d.get("volume"),
+            # [2026-12-02] 官方欄位：total.tradeVolume（單位：張），非 volume
+            "type": d.get("type"), "market": d.get("market"),
+            "trade_volume_lots": (d.get("total") or {}).get("tradeVolume"),
+            "legacy_volume_field": d.get("volume"),
         }
+    except Exception as e:
+        out["error"] = f"{type(e).__name__}: {e}"
+    return jsonify(out)
+
+
+@app.route("/api/tw-realtime-diag")
+def api_tw_realtime_diag():
+    """[2026-12-02] 台股即時來源完整鏈診斷：MIS→富果→同日快取為何失敗。"""
+    from stock_monitor import StockMonitor
+    out = {"source": None, "counts": {}, "detail": {}, "sample": [], "error": None}
+    try:
+        m = StockMonitor()
+        quotes = m.fetch_tw_market_realtime()
+        out["source"] = getattr(m, '_tw_rt_source', '')
+        out["counts"] = getattr(m, '_tw_rt_diag', {})
+        out["detail"] = {
+            "mis": list(getattr(m, '_tw_mis_diag', [])),
+            "fugle": list(getattr(m, '_tw_fugle_diag', [])),
+        }
+        out["sample"] = [{
+            "code": q.get("code"), "name": q.get("name"),
+            "price": q.get("price"), "volume": q.get("volume"),
+            "timestamp": q.get("timestamp"),
+        } for q in quotes[:5]]
     except Exception as e:
         out["error"] = f"{type(e).__name__}: {e}"
     return jsonify(out)

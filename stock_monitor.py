@@ -84,19 +84,56 @@ FUT_STATE_FILE = "taiex_state.json"
 # 經使用者要求收回範圍至監控清單；資料來源維持證交所 MIS 即時行情 API
 # 批次查詢，量價即時、每半小時重排（解決舊版 Yahoo 資料不動態的問題）。
 TW_MIS_BATCH = 80                         # MIS API 每批查詢檔數
-TW_MIS_RETRY = 3                          # [2026-11-25] 每批最多嘗試次數
-TW_MIS_RETRY_WAIT = (5, 15)               # [2026-11-25] 第 2/3 次嘗試前等待秒數
+TW_MIS_RETRY = 4                          # [2026-12-02] 每批最多嘗試次數（11/25 為 3 次）
+TW_MIS_RETRY_WAIT = (5, 15, 30)           # [2026-12-02] 第 2/3/4 次嘗試前等待秒數
 TW_MIS_COVERAGE = 0.5                     # [2026-11-25] msgArray 覆蓋率低於此值視為限流失效（重試）
+TW_MIS_HOME_URL = "https://mis.twse.com.tw/stock/index.jsp"  # [2026-12-02] 先取 cookie 降低被擋機率
 # ── [2026-11-25] 富果行情 API（免費基本方案）：MIS 被限流時的第二層即時來源 ──
 FUGLE_QUOTE_URL = "https://api.fugle.tw/marketdata/v1.0/stock/intraday/quote/{code}"
 FUGLE_TIMEOUT = 15                        # 單一請求逾時（秒）
 FUGLE_INTERVAL = 0.3                      # 逐檔請求間隔（秒，免費方案上限 60 req/min）
+FUGLE_RETRY_429 = 2                       # [2026-12-02] HTTP 429 時最多重試次數
+FUGLE_RETRY_WAIT = 5                      # [2026-12-02] HTTP 429 退避秒數
 TW_MIS_ACCEPT_COVERAGE = 0.9              # MIS 覆蓋率達 9 成才直接採用，否則試富果
 TW_FUGLE_COVERAGE = 0.6                   # 富果覆蓋率達 6 成才作為 MIS 替代
+TW_CACHE_MAX_MINUTES = 120                # [2026-12-02] 兩來源皆失效時，當日快取最長可沿用分鐘數
+_TW_QUOTE_CACHE = {}                      # {'date', 'ts', 'quotes', 'source'} 同日成功快照
 TW_VOL_TOP_N = 10                         # 成交量排行取前 N 名
 TW_DROP_POOL = 50                         # 跌幅排行母體（成交量前 N 名）
 TW_DROP_MIN = -3.0                        # 跌幅門檻（%）
 TW_MIS_URL = "https://mis.twse.com.tw/stock/api/getStockInfo.jsp"
+
+
+def _save_tw_quote_cache(quotes: List[Dict], source: str) -> None:
+    """保存當日最近一次成功的即時快照（僅供兩來源皆失效時降級使用）。"""
+    if not quotes:
+        return
+    now = datetime.now(pytz.timezone('Asia/Taipei'))
+    _TW_QUOTE_CACHE.update({
+        'date': now.strftime('%Y-%m-%d'),
+        'ts': now.isoformat(),
+        'source': source,
+        'quotes': [dict(q) for q in quotes],
+    })
+
+
+def _load_tw_quote_cache(expected_count: int) -> List[Dict]:
+    """讀取當日快取；逾時、跨日或覆蓋不足則不採用。"""
+    if not _TW_QUOTE_CACHE:
+        return []
+    try:
+        now = datetime.now(pytz.timezone('Asia/Taipei'))
+        cached_at = datetime.fromisoformat(_TW_QUOTE_CACHE['ts'])
+        if (_TW_QUOTE_CACHE.get('date') != now.strftime('%Y-%m-%d')
+                or now - cached_at > timedelta(minutes=TW_CACHE_MAX_MINUTES)):
+            return []
+        quotes = _TW_QUOTE_CACHE.get('quotes') or []
+        if len(quotes) < max(1, int(expected_count * TW_FUGLE_COVERAGE)):
+            return []
+        return [dict(q) for q in quotes]
+    except Exception as e:
+        logger.debug(f"TW quote cache load failed: {e}")
+        return []
 
 
 class StockMonitor:
@@ -540,12 +577,25 @@ class StockMonitor:
             return []
         headers = {
             "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
-            "Referer": "https://mis.twse.com.tw/stock/index.jsp",
+            "Referer": TW_MIS_HOME_URL,
             "Accept": "application/json, text/javascript, */*; q=0.01",
         }
+        # [2026-12-02] MIS 對無 cookie 的雲端 IP 間歇回空；先建立 session 讀首頁取 cookie。
+        sess = requests.Session()
+        sess.headers.update(headers)
+        try:
+            sess.get(TW_MIS_HOME_URL, timeout=10)
+        except Exception as e:
+            logger.debug(f"MIS home page warm-up failed (continue anyway): {e}")
         taipei_tz = pytz.timezone('Asia/Taipei')
-        ts = datetime.now(taipei_tz).isoformat()
+        now = datetime.now(taipei_tz)
+        ts = now.isoformat()
         ex_map = {it['code']: it['ex'] for it in items}
+        if not hasattr(self, '_tw_mis_diag'):
+            self._tw_mis_diag = []
+        diag = self._tw_mis_diag
+        diag.clear()
+        diag.append(f"session_warmup cookies={len(sess.cookies)}")
 
         quotes, failed_batches = [], 0
         for i in range(0, len(items), TW_MIS_BATCH):
@@ -557,10 +607,10 @@ class StockMonitor:
             # 故空回應或覆蓋率過低時以退避重試，全部失敗才走備援。
             for attempt in range(TW_MIS_RETRY):
                 try:
-                    resp = requests.get(TW_MIS_URL, params={
+                    resp = sess.get(TW_MIS_URL, params={
                         "ex_ch": ex_ch, "json": "1", "delay": "0",
                         "_": int(time.time() * 1000),
-                    }, headers=headers, timeout=20)
+                    }, timeout=20)
                     resp.raise_for_status()
                     j = resp.json()
                     rtcode = str(j.get('rtcode') or '')
@@ -569,7 +619,10 @@ class StockMonitor:
                     arr = None
                     logger.warning(f"MIS batch {i // TW_MIS_BATCH + 1} "
                                    f"attempt {attempt + 1} failed: {e}")
+                    diag.append(f"batch{i // TW_MIS_BATCH + 1}#{attempt + 1} error={e}")
                 if arr:
+                    diag.append(f"batch{i // TW_MIS_BATCH + 1}#{attempt + 1} "
+                                f"rtcode={rtcode} rows={len(arr)}")
                     if len(arr) >= max(1, int(len(batch) * TW_MIS_COVERAGE)):
                         break   # 覆蓋率合格，採用
                     logger.warning(f"MIS batch {i // TW_MIS_BATCH + 1} partial "
@@ -578,6 +631,8 @@ class StockMonitor:
                 else:
                     logger.warning(f"MIS batch {i // TW_MIS_BATCH + 1} empty "
                                    f"(rtcode={rtcode}), retrying...")
+                    diag.append(f"batch{i // TW_MIS_BATCH + 1}#{attempt + 1} "
+                                f"rtcode={rtcode} empty")
                 if attempt < TW_MIS_RETRY - 1:
                     time.sleep(TW_MIS_RETRY_WAIT[min(attempt, len(TW_MIS_RETRY_WAIT) - 1)])
 
@@ -639,25 +694,37 @@ class StockMonitor:
         taipei_tz = pytz.timezone('Asia/Taipei')
         ts = datetime.now(taipei_tz).isoformat()
         quotes = []
+        # [2026-12-02] 官方規格：type 僅支援 oddlot（盤中零股），
+        # 原 sending type=etf/common 屬無效參數；且 VARCHAR 欄位是
+        # total.tradeVolume（單位：張），原本讀 payload['volume'] 永遠為 0，
+        # 導致 MIS 失效時富果備援整批被丟棄。以下依官方欄位重寫。
+        if not hasattr(self, '_tw_fugle_diag'):
+            self._tw_fugle_diag = []
+        diag = self._tw_fugle_diag
+        diag.clear()
         for it in items:
             code = it['code']
             payload = None
-            # ETF 帳戶可能需要 type=etf；先預設 type，失敗再退回不帶 type
-            params_list = ([{'type': 'etf'}, {}] if it.get('ex') == 'otc' and self._is_tw_etf_code(code)
-                           else [{'type': 'common'}, {}] if not self._is_tw_etf_code(code)
-                           else [{'type': 'etf'}, {}])
-            for params in params_list:
+            for attempt in range(FUGLE_RETRY_429 + 1):
                 try:
                     resp = requests.get(FUGLE_QUOTE_URL.format(code=code),
-                                        params=params,
                                         headers={'X-API-KEY': key},
                                         timeout=FUGLE_TIMEOUT)
                     if resp.status_code == 200:
                         payload = resp.json() or {}
                         break
-                    logger.debug(f"Fugle {code} HTTP {resp.status_code} params={params}")
+                    if resp.status_code == 429 and attempt < FUGLE_RETRY_429:
+                        logger.warning(f"Fugle {code} HTTP 429, backoff "
+                                       f"{FUGLE_RETRY_WAIT}s...")
+                        time.sleep(FUGLE_RETRY_WAIT)
+                        continue
+                    logger.debug(f"Fugle {code} HTTP {resp.status_code}")
+                    diag.append(f"{code} HTTP {resp.status_code}")
+                    break
                 except Exception as e:
                     logger.debug(f"Fugle {code} error: {e}")
+                    diag.append(f"{code} error={e}")
+                    break
             if not payload:
                 continue
             try:
@@ -666,14 +733,18 @@ class StockMonitor:
                               or payload.get('lastPrice') or 0)
                 prev = float(payload.get('previousClose')
                              or payload.get('referencePrice') or 0)
-                traded = int(payload.get('volume') or 0)   # 單位：股
+                total = payload.get('total') or {}
+                traded = int(total.get('tradeVolume') or payload.get('volume') or 0)
                 if traded <= 0 or price <= 0:
+                    logger.debug(f"Fugle {code} no volume/price: "
+                                 f"volume={traded} price={price}")
+                    diag.append(f"{code} no volume/price")
                     continue
                 quotes.append({
                     'ticker': f"{code}.{'TWO' if it.get('ex') == 'otc' else 'TW'}",
                     'code': code,
                     'name': str(payload.get('name') or it.get('name') or code).strip() or code,
-                    'volume': traded // 1000,              # 股 → 張，與 MIS 格式一致
+                    'volume': traded,                      # total.tradeVolume 已是「張」
                     'price': price,
                     'change_percent': ((price - prev) / prev * 100) if prev > 0 else 0.0,
                     'market': 'TW',
@@ -682,6 +753,7 @@ class StockMonitor:
                 })
             except Exception as e:
                 logger.debug(f"Fugle {code} parse error: {e}")
+                diag.append(f"{code} parse error={e}")
             time.sleep(FUGLE_INTERVAL)
         logger.info(f"Fugle realtime: {len(quotes)}/{len(items)} quotes")
         return quotes
@@ -697,21 +769,45 @@ class StockMonitor:
             logger.warning("TW universe empty, cannot build realtime rankings")
             return []
 
+        self._tw_rt_diag = {
+            'universe': len(items), 'mis': 0, 'fugle': 0, 'source': '',
+            'mis_detail': [], 'fugle_detail': [],
+        }
         quotes = self._fetch_tw_mis_quotes(items)
+        self._tw_rt_diag['mis'] = len(quotes)
+        self._tw_rt_diag['mis_detail'] = list(getattr(self, '_tw_mis_diag', []))
         need = max(1, int(len(items) * TW_MIS_ACCEPT_COVERAGE))
         if len(quotes) >= need:
             self._tw_rt_source = 'mis'
+            self._tw_rt_diag['source'] = 'mis'
+            _save_tw_quote_cache(quotes, 'mis')
             return quotes
 
         # MIS 覆蓋不足（間歇限流），改試富果
         logger.warning(f"TW MIS low coverage ({len(quotes)}/{len(items)}), "
                        f"trying Fugle market data API...")
         fugle = self._fetch_fugle_quotes(items)
+        self._tw_rt_diag['fugle'] = len(fugle)
+        self._tw_rt_diag['fugle_detail'] = list(getattr(self, '_tw_fugle_diag', []))
         if len(fugle) >= max(1, int(len(items) * TW_FUGLE_COVERAGE)):
             self._tw_rt_source = 'fugle'
+            self._tw_rt_diag['source'] = 'fugle'
+            _save_tw_quote_cache(fugle, 'fugle')
             return fugle
+
+        # [2026-12-02] 兩來源皆失效：先試同日成功快取（明確標示非即時），
+        # 避免像 12/01 那樣整天多則推播完全沒有排行榜資料。
+        cached = _load_tw_quote_cache(len(items))
+        if cached:
+            logger.warning(f"TW realtime sources both failed, "
+                           f"using same-day cache ({len(cached)} quotes)")
+            self._tw_rt_source = 'cache'
+            self._tw_rt_diag['source'] = 'cache'
+            return cached
+
         # 兩者皆不佳：寧可用 MIS 殘餘資料（可能部分正確），全空才回空
         self._tw_rt_source = 'mis' if quotes else ''
+        self._tw_rt_diag['source'] = self._tw_rt_source
         return quotes
 
     def rank_tw_volume(self, quotes: List[Dict]) -> Dict[str, List[Dict]]:
@@ -1445,7 +1541,7 @@ class StockMonitor:
 """
         if not is_realtime:
             message += (
-                f"⚠️ <b>證交所 MIS 即時來源暫時失效</b>，本則改用備援資料"
+                f"⚠️ <b>證交所 MIS 即時來源暫時失效</b>，本則改用"
                 f"（{label}），數值可能與即時盤勢不同，僅供參考\n\n"
             )
 
@@ -1609,9 +1705,13 @@ class StockMonitor:
             if tw_quotes:
                 vol_rank = self.rank_tw_volume(tw_quotes)
                 drop_data = self.rank_tw_drop(tw_quotes)
-                # [2026-11-25] 依實際使用的即時來源標示（MIS 或富果）
-                source_label = ("證交所 MIS 即時" if getattr(self, '_tw_rt_source', 'mis') == 'mis'
-                                else "富果行情 API（即時）")
+                # [2026-12-02] 依實際使用的即時來源標示（MIS／富果／當日快取）
+                _tw_src = getattr(self, '_tw_rt_source', 'mis')
+                source_label = {
+                    'mis': '證交所 MIS 即時',
+                    'fugle': '富果行情 API（即時）',
+                    'cache': '前次成功快取（非即時）',
+                }.get(_tw_src, '證交所 MIS 即時')
             else:
                 # MIS 來源失效時退回 Yahoo/TWSE OpenAPI（同一份監控清單）
                 # [2026-11-25] 退回時明確標示來源與延遲性質，
