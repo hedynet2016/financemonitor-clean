@@ -2,11 +2,11 @@
 # -*- coding: utf-8 -*-
 """sentiment_index.py — 自訂多空評分指標（2026-10-16 新增）
 
-使用者自訂的七項指標，每項 5 / 10 / 15 分，合計 35 ~ 100 分（基準 65 分）：
+使用者自訂的七項指標，每項 5 / 10 / 15 分，合計 35 ~ 100 分（基準 50 分）：
 
   1. 最新費半表現        費城半導體指數（^SOX）單日漲跌幅
                          [2026-11-06] 自「美股前 20 大平均漲跌 ±3%」改為：
-                         跌 > 5% → 5 分；漲 > 5% → 15 分；±5% 之間 → 10 分
+                         [2026-12-02] 跌 > 3% → 5 分；漲 > 3% → 15 分；±3% 之間 → 10 分
   2. 最新美國 CPI 表現   實際 vs 市場預期
                          超出預期 → 5 分；低於預期 → 15 分；無最新數據 → 10 分
   3. 最新美國非農就業    實際 vs 市場預期（同上）
@@ -19,13 +19,10 @@
                          [2026-11-20] 漲 > 3% → 15 分；跌 > 3% → 5 分；
                          ±3% 之間 → 10 分
   7. 最新費半盤後交易    費城半導體指數盤後交易漲跌幅（Yahoo ^SOX 分 K 含盤後）
-                         [2026-12-01] 漲 > 5% → 10 分；其餘 → 5 分
+                         [2026-12-02] 漲 > 3% → 10 分；其餘 → 5 分
 
-判定：合計 > 75 → 建議做多 🔴；< 65 → 建議做空 🟢；65 ~ 75 → 觀望 ⚪
-      [2026-11-20] 項數 5→6 使中性合計 50→60，門檻同步 +10 以維持
-      「中性觀望」設計語意（原 >60 做多／<50 做空）
-      [2026-12-01] 項數 6→7（新增費半盤後，中性值 5）使中性合計 60→65，
-      門檻同步調整（原 >70 做多／<60 做空）
+判定：合計 > 60 → 建議做多 🔴；< 50 → 建議做空 🟢；50 ~ 60 → 觀望 ⚪
+      門檻維持原始標準，不隨指標項數調整
 比對：11:30 以台指期（TXF）漲跌比對方向命中率（見 format_hitrate_section）
 
 資料來源（皆免 API key）：
@@ -70,12 +67,12 @@ HIT_BLOCK = 23                   # 11:30（block = hour*2 + minute//30）
 OIL_MOVEMENT_THRESHOLD_PCT = 3.0 # Brent 布蘭特油價單日漲跌幅門檻（%）
 TAIEX_THRESHOLD_PTS = 500.0      # 前一日台股漲跌門檻（點）
 SOX_INDEX_SYMBOL = '^SOX'        # 費城半導體指數（第 1 項計分來源）
-SOX_MOVEMENT_THRESHOLD_PCT = 5.0 # 費半指數單日漲跌幅門檻（%）
+SOX_MOVEMENT_THRESHOLD_PCT = 3.0 # [2026-12-02] 費半指數單日漲跌幅門檻（%，原 5%）
 NVDA_SYMBOL = 'NVDA'             # 輝達（第 6 項計分來源，2026-11-20 新增）
 NVDA_MOVEMENT_THRESHOLD_PCT = 3.0  # NVDA 單日漲跌幅門檻（%）
 # ── 第 7 項：費半盤後交易（2026-12-01 新增）────────────────────────
-SOX_POST_THRESHOLD_PCT = 5.0     # 盤後漲幅門檻（%）：漲 > 5% → 10 分
-SOX_POST_BULL_SCORE = 10         # 盤後漲 > 5% 的分數
+SOX_POST_THRESHOLD_PCT = 3.0     # [2026-12-02] 盤後漲幅門檻（%，原 5%）：漲 > 3% → 10 分
+SOX_POST_BULL_SCORE = 10         # 盤後漲 > 3% 的分數
 SOX_POST_OTHER_SCORE = 5         # 其餘（含跌、平盤、無資料）的分數
 YAHOO_CHART_URL = ('https://query1.finance.yahoo.com/v8/finance/chart/'
                    '%5ESOX')     # ^SOX 分 K（含盤後）
@@ -137,7 +134,7 @@ def _score_label(score: int) -> str:
     return {SCORE_BULL: '15 分', SCORE_NEUTRAL: '10 分', SCORE_BEAR: '5 分'}.get(score, f'{score} 分')
 
 
-# ── 1. 費半指數（^SOX 單日漲跌幅 ±5%，2026-11-06 起取代美股前 20 大）──
+# ── 1. 費半指數（^SOX 單日漲跌幅 ±3%，2026-12-02 起；2026-11-06 起取代美股前 20 大）──
 def fetch_sox_index() -> Dict:
     """費城半導體指數（^SOX）最新收盤與前一交易日漲跌幅（Yahoo spark 日線）"""
     out = {'symbol': SOX_INDEX_SYMBOL, 'label': '費城半導體指數（SOX）',
@@ -177,17 +174,20 @@ def fetch_sox_index() -> Dict:
 
 
 def score_sox_index(data: Dict) -> Tuple[int, str]:
-    """費半指數單日漲跌幅計分（[2026-11-06] 使用者指定規格）：
-       漲 > 5% → 15 分；跌 > 5% → 5 分；±5% 之間（含無資料）→ 10 分
+    """費半指數單日漲跌幅計分（[2026-12-02] 使用者指定規格）：
+       漲 > 3% → 15 分；跌 > 3% → 5 分；±3% 之間（含無資料）→ 10 分
     """
     pct = (data or {}).get('pct')
     if pct is None:
         return SCORE_NEUTRAL, '無法取得費半指數資料（視為無最新數據）'
     if pct > SOX_MOVEMENT_THRESHOLD_PCT:
-        return SCORE_BULL, f'費半指數漲 {pct:+.2f}%（漲逾 5%）'
+        return SCORE_BULL, (f'費半指數漲 {pct:+.2f}%'
+                            f'（漲逾 {SOX_MOVEMENT_THRESHOLD_PCT:g}%）')
     if pct < -SOX_MOVEMENT_THRESHOLD_PCT:
-        return SCORE_BEAR, f'費半指數跌 {pct:+.2f}%（跌逾 5%）'
-    return SCORE_NEUTRAL, f'費半指數漲跌 {pct:+.2f}%（±5% 之間）'
+        return SCORE_BEAR, (f'費半指數跌 {pct:+.2f}%'
+                            f'（跌逾 {SOX_MOVEMENT_THRESHOLD_PCT:g}%）')
+    return SCORE_NEUTRAL, (f'費半指數漲跌 {pct:+.2f}%'
+                           f'（±{SOX_MOVEMENT_THRESHOLD_PCT:g}% 之間）')
 
 
 def _spark_response(symbols: List[str], rng: str = '5d') -> Dict[str, Dict]:
@@ -489,17 +489,19 @@ def fetch_sox_afterhours() -> Dict:
 
 
 def score_sox_afterhours(data: Dict) -> Tuple[int, str]:
-    """費半盤後交易漲跌幅計分（[2026-12-01] 使用者指定規格）：
-       漲 > 5% → 10 分；其餘（含跌、平盤、無資料）→ 5 分
+    """費半盤後交易漲跌幅計分（[2026-12-02] 使用者指定規格）：
+       漲 > 3% → 10 分；其餘（含跌、平盤、無資料）→ 5 分
     """
     pct = (data or {}).get('pct')
     if pct is None:
         return (SOX_POST_OTHER_SCORE,
                 '無法取得費半盤後資料（歸為「其餘」）')
     if pct > SOX_POST_THRESHOLD_PCT:
-        return SOX_POST_BULL_SCORE, f'費半盤後漲 {pct:+.2f}%（漲逾 5%）'
+        return SOX_POST_BULL_SCORE, (f'費半盤後漲 {pct:+.2f}%'
+                                     f'（漲逾 {SOX_POST_THRESHOLD_PCT:g}%）')
     return (SOX_POST_OTHER_SCORE,
-            f'費半盤後漲跌 {pct:+.2f}%（未漲逾 5%）')
+            f'費半盤後漲跌 {pct:+.2f}%'
+            f'（未漲逾 {SOX_POST_THRESHOLD_PCT:g}%）')
 
 
 
@@ -612,7 +614,7 @@ def fetch_sentiment_index(run_time: Optional[datetime] = None) -> Dict:
            'items': [], 'total': None, 'direction': None,
            'error': None, 'debug': {}}
 
-    # 1. 最新費半表現（[2026-11-06] 自美股前 20 大改為費半指數漲跌幅 ±5%）
+    # 1. 最新費半表現（[2026-12-02] 門檻 ±3%；2026-11-06 自美股前 20 大改為費半指數）
     sox = fetch_sox_index()
     s, why = score_sox_index(sox)
     idx['items'].append({'key': 'us', 'name': '最新費半表現', 'score': s, 'why': why,
@@ -648,7 +650,7 @@ def fetch_sentiment_index(run_time: Optional[datetime] = None) -> Dict:
     idx['items'].append({'key': 'nvda', 'name': '最新 NVDA 收盤表現',
                          'score': s, 'why': why, 'data': nvda})
 
-    # 7. 最新費半盤後交易（[2026-12-01] 新增，漲 > 5% → 10 分／其餘 5 分）
+    # 7. 最新費半盤後交易（[2026-12-02] 門檻 3%；2026-12-01 新增，漲 > 3% → 10 分／其餘 5 分）
     sox_post = fetch_sox_afterhours()
     s, why = score_sox_afterhours(sox_post)
     idx['items'].append({'key': 'sox_post', 'name': '最新費半盤後交易',
@@ -915,8 +917,8 @@ def format_section(idx: Dict) -> str:
         section += f"（{st['hits']}/{st['total']}）\n"
     section += "🕦 11:30 台股推播將以台指期比對方向命中率\n"
     section += f"{'='*40}\n"
-    section += ("📐 評分：費半指數漲跌 ±5%｜CPI｜非農｜Brent 布蘭特油價｜前一日台股｜NVDA 漲跌 ±3%｜"
-                "費半盤後漲 &gt;5%→10 分／其餘 5 分，各 5/10/15 分（合計 35~100）\n")
+    section += ("📐 評分：費半指數漲跌 ±3%｜CPI｜非農｜Brent 布蘭特油價｜前一日台股｜NVDA 漲跌 ±3%｜"
+                "費半盤後漲 &gt;3%→10 分／其餘 5 分，各 5/10/15 分（合計 35~100）\n")
     section += ("📋 來源: Yahoo Finance（^SOX / ^SOX 盤後 / NVDA / BZ=F） / "
                 "TradingView 經濟行事曆 / 台灣證交所\n")
     section += "🔴 偏多 ／ 🟢 偏空（台股慣例）\n"
