@@ -806,7 +806,8 @@ class StockMonitor:
             return cached
 
         # 兩者皆不佳：寧可用 MIS 殘餘資料（可能部分正確），全空才回空
-        self._tw_rt_source = 'mis' if quotes else ''
+        # [2026-12-02] 部分覆蓋明確標示，避免誤以為是完整即時排行
+        self._tw_rt_source = 'mis_partial' if quotes else ''
         self._tw_rt_diag['source'] = self._tw_rt_source
         return quotes
 
@@ -1532,7 +1533,7 @@ class StockMonitor:
         drop_etfs = drop_data.get('etfs', [])
 
         label = source_label or "證交所 MIS 即時"
-        is_realtime = 'MIS' in label
+        is_realtime = 'MIS' in label and '部分' not in label
 
         message = f"""
 🇹🇼 <b>台股監控（監控清單即時排行）</b>
@@ -1709,6 +1710,7 @@ class StockMonitor:
                 _tw_src = getattr(self, '_tw_rt_source', 'mis')
                 source_label = {
                     'mis': '證交所 MIS 即時',
+                    'mis_partial': '證交所 MIS 即時（部分標的）',
                     'fugle': '富果行情 API（即時）',
                     'cache': '前次成功快取（非即時）',
                 }.get(_tw_src, '證交所 MIS 即時')
