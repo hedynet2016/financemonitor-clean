@@ -2,7 +2,8 @@
 # -*- coding: utf-8 -*-
 """sentiment_index.py — 自訂多空評分指標（2026-10-16 新增）
 
-使用者自訂的七項指標，每項 5 / 10 / 15 分，合計 35 ~ 100 分（基準 50 分）：
+使用者自訂的七項指標，第 1~6 項各 5/10/15 分、第 7 項 −10/0/+10 分，
+合計 20 ~ 100 分（判定門檻維持原始標準，基準顯示 50 分）：
 
   1. 最新費半表現        費城半導體指數（^SOX）單日漲跌幅
                          [2026-11-06] 自「美股前 20 大平均漲跌 ±3%」改為：
@@ -19,7 +20,8 @@
                          [2026-11-20] 漲 > 3% → 15 分；跌 > 3% → 5 分；
                          ±3% 之間 → 10 分
   7. 最新費半盤後交易    費城半導體指數盤後交易漲跌幅（Yahoo ^SOX 分 K 含盤後）
-                         [2026-12-02] 漲 > 3% → 10 分；其餘 → 5 分
+                         [2026-12-02] 漲 > 3% → +10 分；跌 > 3% → −10 分；
+                         其餘 → 0 分
 
 判定：合計 > 60 → 建議做多 🔴；< 50 → 建議做空 🟢；50 ~ 60 → 觀望 ⚪
       門檻維持原始標準，不隨指標項數調整
@@ -59,7 +61,7 @@ SCORE_BEAR, SCORE_NEUTRAL, SCORE_BULL = 5, 10, 15
 BASE_TOTAL = 50                  # 中性基準（僅用於顯示；維持原始標準，不隨項數調整）
 BULL_THRESHOLD = 60              # 總分 > 60 → 建議做多
 BEAR_THRESHOLD = 50              # 總分 < 50 → 建議做空；50 ~ 60 → 觀望
-TOTAL_MAX = 75                   # 滿分基準維持原始標準
+TOTAL_MAX = 100                  # [2026-12-02] 第 7 項改雙向計分後實際滿分 90+10=100
 SENTI_MAX_AGE_DAYS = 45          # CPI / 非農：約 1.5 個月，確保月度指標下次公布前仍有效
 HISTORY_MAX = 60                 # 命中率歷史保留筆數
 HIT_STATS_N = 10                 # 顯示近 N 次命中率
@@ -71,9 +73,10 @@ SOX_MOVEMENT_THRESHOLD_PCT = 3.0 # [2026-12-02] 費半指數單日漲跌幅門�
 NVDA_SYMBOL = 'NVDA'             # 輝達（第 6 項計分來源，2026-11-20 新增）
 NVDA_MOVEMENT_THRESHOLD_PCT = 3.0  # NVDA 單日漲跌幅門檻（%）
 # ── 第 7 項：費半盤後交易（2026-12-01 新增）────────────────────────
-SOX_POST_THRESHOLD_PCT = 3.0     # [2026-12-02] 盤後漲幅門檻（%，原 5%）：漲 > 3% → 10 分
-SOX_POST_BULL_SCORE = 10         # 盤後漲 > 3% 的分數
-SOX_POST_OTHER_SCORE = 5         # 其餘（含跌、平盤、無資料）的分數
+SOX_POST_THRESHOLD_PCT = 3.0     # [2026-12-02] 盤後漲跌幅門檻（%，原 5%）
+SOX_POST_BULL_SCORE = 10         # [2026-12-02] 盤後漲 > 3% → +10 分
+SOX_POST_BEAR_SCORE = -10        # [2026-12-02] 盤後跌 > 3% → −10 分
+SOX_POST_OTHER_SCORE = 0         # [2026-12-02] 其餘（±3% 內、平盤、無資料）→ 0 分
 YAHOO_CHART_URL = ('https://query1.finance.yahoo.com/v8/finance/chart/'
                    '%5ESOX')     # ^SOX 分 K（含盤後）
 
@@ -490,18 +493,21 @@ def fetch_sox_afterhours() -> Dict:
 
 def score_sox_afterhours(data: Dict) -> Tuple[int, str]:
     """費半盤後交易漲跌幅計分（[2026-12-02] 使用者指定規格）：
-       漲 > 3% → 10 分；其餘（含跌、平盤、無資料）→ 5 分
+       漲 > 3% → +10 分；跌 > 3% → −10 分；其餘（含平盤、無資料）→ 0 分
     """
     pct = (data or {}).get('pct')
     if pct is None:
         return (SOX_POST_OTHER_SCORE,
-                '無法取得費半盤後資料（歸為「其餘」）')
+                '無法取得費半盤後資料（歸為「其餘」，0 分）')
     if pct > SOX_POST_THRESHOLD_PCT:
         return SOX_POST_BULL_SCORE, (f'費半盤後漲 {pct:+.2f}%'
-                                     f'（漲逾 {SOX_POST_THRESHOLD_PCT:g}%）')
+                                     f'（漲逾 {SOX_POST_THRESHOLD_PCT:g}%，+10 分）')
+    if pct < -SOX_POST_THRESHOLD_PCT:
+        return SOX_POST_BEAR_SCORE, (f'費半盤後跌 {pct:+.2f}%'
+                                     f'（跌逾 {SOX_POST_THRESHOLD_PCT:g}%，−10 分）')
     return (SOX_POST_OTHER_SCORE,
             f'費半盤後漲跌 {pct:+.2f}%'
-            f'（未漲逾 {SOX_POST_THRESHOLD_PCT:g}%）')
+            f'（±{SOX_POST_THRESHOLD_PCT:g}% 之間，0 分）')
 
 
 
@@ -650,7 +656,7 @@ def fetch_sentiment_index(run_time: Optional[datetime] = None) -> Dict:
     idx['items'].append({'key': 'nvda', 'name': '最新 NVDA 收盤表現',
                          'score': s, 'why': why, 'data': nvda})
 
-    # 7. 最新費半盤後交易（[2026-12-02] 門檻 3%；2026-12-01 新增，漲 > 3% → 10 分／其餘 5 分）
+    # 7. 最新費半盤後交易（[2026-12-02] 漲 > 3% → +10 分／跌 > 3% → −10 分／其餘 0 分）
     sox_post = fetch_sox_afterhours()
     s, why = score_sox_afterhours(sox_post)
     idx['items'].append({'key': 'sox_post', 'name': '最新費半盤後交易',
@@ -892,7 +898,7 @@ def format_section(idx: Dict) -> str:
                     section += f"   來源：{html.escape(str(data['source']))}\n"
             else:
                 section += (f"   ⚠️ {html.escape(str(data.get('error') or '無費半盤後資料'))[:120]}"
-                            f"（視為 5 分）\n")
+                            f"（視為 0 分）\n")
         section += f"   → 判定：{html.escape(it['why'])} → <b>{_score_label(it['score'])}</b>\n\n"
 
     spot = idx.get('oil_spot') or []
@@ -918,7 +924,7 @@ def format_section(idx: Dict) -> str:
     section += "🕦 11:30 台股推播將以台指期比對方向命中率\n"
     section += f"{'='*40}\n"
     section += ("📐 評分：費半指數漲跌 ±3%｜CPI｜非農｜Brent 布蘭特油價｜前一日台股｜NVDA 漲跌 ±3%｜"
-                "費半盤後漲 &gt;3%→10 分／其餘 5 分，各 5/10/15 分（合計 35~100）\n")
+                "費半盤後漲 &gt;3%→+10 分／跌 &gt;3%→−10 分／其餘 0 分（合計 20~100）\n")
     section += ("📋 來源: Yahoo Finance（^SOX / ^SOX 盤後 / NVDA / BZ=F） / "
                 "TradingView 經濟行事曆 / 台灣證交所\n")
     section += "🔴 偏多 ／ 🟢 偏空（台股慣例）\n"
