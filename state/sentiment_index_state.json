@@ -1737,6 +1737,26 @@
       "stopped": null,
       "sim_mode": "stop_loss",
       "recorded_at": "2026-12-02 11:31"
+    },
+    {
+      "date": "2026-12-03",
+      "total": 45,
+      "direction": "做空",
+      "ref": 41117.0,
+      "last": 42019.0,
+      "diff": 902.0,
+      "hit": false,
+      "pnl": -3000.0,
+      "entry": 41144.0,
+      "entry_time": "09:01",
+      "hi": 42012.0,
+      "lo": 41144.0,
+      "stop": 41204.0,
+      "stop_pts": 60,
+      "qty": 1,
+      "stopped": true,
+      "sim_mode": "stop_loss",
+      "recorded_at": "2026-12-03 11:31"
     }
   ]
 }
