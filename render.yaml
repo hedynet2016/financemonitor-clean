@@ -33,3 +33,10 @@ services:
       # 免費基本方案（60 req/min），值只在 Render Dashboard / 本機環境填，不進版控
       - key: FUGLE_MARKETDATA_KEY
         sync: false
+      # 翻譯引擎備援（2026-12-04）：Render 共享 IP 常被 Google/Bing/MyMemory 限流，
+      # 註冊任一免費 key 後填入即可大幅改善標題英翻中成功率（皆免費方案）
+      # DeepL Free：500 萬字/月（api-free.deepl.com）；Azure Translator F0：200 萬字/月
+      - key: DEEPL_API_KEY
+        sync: false
+      - key: AZURE_TRANSLATOR_KEY
+        sync: false

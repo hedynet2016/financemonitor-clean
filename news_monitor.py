@@ -5106,37 +5106,65 @@ class NewsMonitor:
         # ── 回填 *_zh 欄位（預翻譯完成後執行，命中快取幾乎零成本）──────
         # 修正: 抓取階段若翻譯失敗，title_zh/summary_zh 會殘留空值或英文，
         # 格式化時便降級顯示英文原文。此處在快取已填好後統一回填。
+        # [2026-12-04] 兩輪回填＋第二輪先批次補翻：07:00／08:00 實測仍有殘留
+        # 英文標題（LLM 批次部分失敗＋免費引擎當日配額耗盡），第二輪把
+        # 剩餘未譯標題重新批次預翻後再逐筆回填，上限 60→150。
         try:
-            _filled = 0
-            for _lst in (top_articles, ipo_news, earnings_news, economic_news,
-                         mag7_events, ai_momentum_news, politician_trades,
-                         filings_13f, media_13f) + tuple(
-                             v for _k in ('news', 'reddit')
-                             for v in ((hot_topics or {}).get(_k),)
-                             if isinstance(v, list)):
-                if not isinstance(_lst, list):
-                    continue
-                for _it in _lst:
-                    if not isinstance(_it, dict):
+            _zh_lists = ((top_articles, ipo_news, earnings_news, economic_news,
+                          mag7_events, ai_momentum_news, politician_trades,
+                          filings_13f, media_13f) + tuple(
+                              v for _k in ('news', 'reddit')
+                              for v in ((hot_topics or {}).get(_k),)
+                              if isinstance(v, list)))
+
+            def _collect_untranslated():
+                out = []
+                for _lst in _zh_lists:
+                    if not isinstance(_lst, list):
                         continue
-                    for _src_k, _zh_k in (('title', 'title_zh'), ('summary', 'summary_zh')):
-                        _src = _it.get(_src_k)
-                        _zh = _it.get(_zh_k)
-                        if not isinstance(_src, str) or not _src.strip():
+                    for _it in _lst:
+                        if not isinstance(_it, dict):
                             continue
-                        if isinstance(_zh, str) and NewsMonitor._has_cjk(_zh) \
-                                and not self._is_error_title(_zh):
-                            continue
-                        if _filled >= 60:
-                            break
-                        if not self._is_translatable(_src):
-                            continue
-                        _new = self.translate_text(_src)
-                        if _new and NewsMonitor._has_cjk(_new) and not self._is_error_title(_new):
-                            _it[_zh_k] = _new
-                            _filled += 1
+                        for _src_k, _zh_k in (('title', 'title_zh'),
+                                              ('summary', 'summary_zh')):
+                            _src = _it.get(_src_k)
+                            _zh = _it.get(_zh_k)
+                            if not isinstance(_src, str) or not _src.strip():
+                                continue
+                            if isinstance(_zh, str) and NewsMonitor._has_cjk(_zh) \
+                                    and not self._is_error_title(_zh):
+                                continue
+                            if not self._is_translatable(_src):
+                                continue
+                            out.append((_it, _src_k, _zh_k, _src))
+                return out
+
+            _filled = 0
+            for _round in range(2):
+                _todo = _collect_untranslated()
+                if not _todo:
+                    break
+                if _round > 0:
+                    # 第二輪：把第一輪翻譯失敗的標題重新批次送 LLM 預翻
+                    self.prefetch_translations(
+                        [t for _, _, _, t in _todo], batch_size=6)
+                for _it, _src_k, _zh_k, _src in _todo:
+                    if _filled >= 150:
+                        break
+                    _new = self.translate_text(_src)
+                    if _new and NewsMonitor._has_cjk(_new) and not self._is_error_title(_new):
+                        _it[_zh_k] = _new
+                        _filled += 1
+                if _filled >= 150:
+                    break
             if _filled:
                 logger.info(f"[translate] 回填 {_filled} 個 *_zh 欄位")
+            _miss = _collect_untranslated()
+            if _miss:
+                logger.warning(
+                    f"[translate] 回填後仍有 {len(_miss)} 個欄位無中文譯文"
+                    f"（引擎全失效或配額耗盡），樣本: "
+                    f"{[t for _, _, _, t in _miss[:3]]!r}")
         except Exception as e:
             logger.warning(f"Translation backfill skipped: {e}")
 
