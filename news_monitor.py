@@ -1810,12 +1810,9 @@ class NewsMonitor:
         # 訊息組裝時連續 20 次呼叫 Google Translate 易被限流,失敗後直接殘留英文原文。
         # 再修正: 逐筆翻譯在 Render 上過慢，改為先用批次預翻譯填快取，
         #        之後逐筆讀取即命中快取（LLM 引擎一次可處理多筆）。
-        _econ_texts = []
-        for article in results[:12]:
-            _econ_texts.append(article.get('title', ''))
-            _s = (article.get('summary') or '')[:200]
-            if _s:
-                _econ_texts.append(_s)
+        # [2026-12-04] 使用者指定「只翻譯標題」：摘要不再送翻譯，
+        # 顯示時經 _safe_summary_zh 降級回原文，節省 DeepL 一次性額度。
+        _econ_texts = [article.get('title', '') for article in results[:12]]
         try:
             self.prefetch_translations(_econ_texts, batch_size=8)
         except Exception as e:
@@ -1824,8 +1821,7 @@ class NewsMonitor:
         for article in results[:12]:
             try:
                 article['title_zh'] = self.translate_text(article.get('title', ''))
-                summary_raw = (article.get('summary') or '')[:200]
-                article['summary_zh'] = self.translate_text(summary_raw) if summary_raw else ''
+                article['summary_zh'] = ''
             except Exception as e:
                 logger.warning(f"[Economic News] translate error: {e}")
 
@@ -1985,10 +1981,11 @@ class NewsMonitor:
             logger.warning(f"Top articles prefetch failed: {e}")
 
         # 添加排名并翻译
+        # [2026-12-04] 只翻譯標題；摘要顯示時降級回英文原文
         for i, article in enumerate(top_10, 1):
             article['rank'] = i
             article['title_zh'] = self.translate_text(article['title'])
-            article['summary_zh'] = self.translate_text(article['summary'])
+            article['summary_zh'] = ''
 
         return top_10
 
@@ -2477,10 +2474,10 @@ class NewsMonitor:
         except Exception as e:
             logger.warning(f"13F media prefetch failed: {e}")
 
-        # 翻譯標題與摘要
+        # 翻譯標題（[2026-12-04] 只翻標題，摘要保留原文；本區塊目前已停用）
         for item in results:
             item['title_zh']   = self.translate_text(item['title'])
-            item['summary_zh'] = self.translate_text(item['summary']) if item['summary'] else ''
+            item['summary_zh'] = ''
 
         logger.info(f"13F media news found: {len(results)}")
         return results
@@ -3080,10 +3077,11 @@ class NewsMonitor:
                         seen_keys.add(key)
                         try:
                             title_zh   = self.translate_text(title_raw)
-                            summary_zh = self.translate_text(summary[:300]) if summary else ''
+                            # [2026-12-04] 只翻標題，摘要保留原文
+                            summary_zh = ''
                         except Exception:
                             title_zh   = title_raw
-                            summary_zh = summary[:150]
+                            summary_zh = ''
                         results.append({
                             'title':      title_raw,
                             'title_zh':   title_zh,
@@ -3359,10 +3357,11 @@ class NewsMonitor:
 
                         try:
                             title_zh   = self.translate_text(title_raw)
-                            summary_zh = self.translate_text(summary[:300]) if summary else ''
+                            # [2026-12-04] 只翻標題，摘要保留原文
+                            summary_zh = ''
                         except Exception:
                             title_zh   = title_raw
-                            summary_zh = summary[:150]
+                            summary_zh = ''
 
                         results.append({
                             'title':      title_raw,
@@ -3564,10 +3563,11 @@ class NewsMonitor:
                         else:
                             try:
                                 title_zh = self.translate_text(title_raw)
-                                summary_zh = self.translate_text(summary[:300]) if summary else ''
+                                # [2026-12-04] 只翻標題，摘要保留原文
+                                summary_zh = ''
                             except Exception:
                                 title_zh = title_raw
-                                summary_zh = summary[:150]
+                                summary_zh = ''
 
                         results.append({
                             'title':      title_raw,
@@ -3643,14 +3643,13 @@ class NewsMonitor:
                             continue
                         seen_keys.add(key)
 
-                        # SemiAnalysis 為英文來源，標題/摘要英翻中
+                        # SemiAnalysis 為英文來源，標題英翻中
+                        # [2026-12-04] 只翻標題，摘要保留原文
                         title_zh = title_raw
                         summary_zh = summary[:300] if summary else ''
                         if len(title_raw) < 200:
                             try:
                                 title_zh = self.translate_text(title_raw)
-                                summary_zh = (self.translate_text(summary[:300])
-                                              if summary else '')
                             except Exception:
                                 pass
 
@@ -4912,7 +4911,7 @@ class NewsMonitor:
             'ACCUPASS 活動通', 'DIGITIMES EventPlus', '活動行 Huodongxing',
             'Allevents.in',
         }
-        # 批次預翻譯填快取（僅英文來源）
+        # 批次預翻譯填快取（僅英文來源；[2026-12-04] 只翻標題）
         try:
             _ev_pending = []
             for it in results:
@@ -4920,8 +4919,6 @@ class NewsMonitor:
                     continue
                 if it.get('title'):
                     _ev_pending.append(it['title'][:200])
-                if it.get('summary'):
-                    _ev_pending.append(it['summary'][:300])
             if _ev_pending:
                 self.prefetch_translations(_ev_pending)
         except Exception as e:
@@ -4934,11 +4931,11 @@ class NewsMonitor:
                         item['title_zh'] = self.translate_text(item['title'][:200])
                 else:
                     item['title_zh'] = item['title']
-                if item['source'] not in zh_translate_sources:
-                    if item['summary']:
-                        item['summary_zh'] = self.translate_text(item['summary'][:300])
-                else:
+                # [2026-12-04] 只翻標題；摘要顯示時經 _safe_summary_zh 降級回原文
+                if item['source'] in zh_translate_sources:
                     item['summary_zh'] = item['summary']
+                else:
+                    item['summary_zh'] = ''
             except Exception:
                 pass
 
@@ -5093,8 +5090,8 @@ class NewsMonitor:
                 for _it in _lst:
                     if not isinstance(_it, dict):
                         continue
-                    for _k in ('title', 'headline', 'summary', 'description',
-                               'company', 'name', 'text'):
+                    # [2026-12-04] 使用者指定「只翻譯標題」：摘要不再送翻譯
+                    for _k in ('title', 'headline', 'company', 'name'):
                         _v = _it.get(_k)
                         if isinstance(_v, str):
                             _pending.append(_v)
@@ -5125,8 +5122,8 @@ class NewsMonitor:
                     for _it in _lst:
                         if not isinstance(_it, dict):
                             continue
-                        for _src_k, _zh_k in (('title', 'title_zh'),
-                                              ('summary', 'summary_zh')):
+                        # [2026-12-04] 只回填標題；摘要一律顯示原文
+                        for _src_k, _zh_k in (('title', 'title_zh'),):
                             _src = _it.get(_src_k)
                             _zh = _it.get(_zh_k)
                             if not isinstance(_src, str) or not _src.strip():
@@ -5204,7 +5201,9 @@ class NewsMonitor:
             
             message += rank_emoji + ' <b><a href="' + html.escape(article['link']) + '">' + html.escape(article['title_zh']) + '</a></b>\n'
             message += '   來源: ' + html.escape(article['source']) + '\n'
-            message += '   摘要: ' + html.escape(article['summary_zh'][:150]) + '...\n\n'
+            # [2026-12-04] 摘要不再翻譯，title_zh 缺失時降級原文；摘要直接用原文
+            _sum_disp = article.get('summary_zh') or article.get('summary') or ''
+            message += '   摘要: ' + html.escape(_sum_disp[:150]) + '...\n\n'
 
         # 附加政治人物交易揭露(媒體報導來源)
         if politician_trades is not None and send_main:
