@@ -1,43 +1,5 @@
 {
   "signals": {
-    "2026-11-10": {
-      "date": "2026-11-10",
-      "run_time": "2026-11-10 08:19",
-      "total": 45,
-      "direction": "做空",
-      "items": [
-        {
-          "key": "us",
-          "name": "最新費半表現",
-          "score": 15,
-          "why": "費半指數漲 +6.85%（漲逾 5%）"
-        },
-        {
-          "key": "cpi",
-          "name": "最新美國 CPI",
-          "score": 5,
-          "why": "超出市場預期"
-        },
-        {
-          "key": "nfp",
-          "name": "最新美國非農就業",
-          "score": 5,
-          "why": "超出市場預期"
-        },
-        {
-          "key": "oil",
-          "name": "最新國際油價（Brent 布蘭特）",
-          "score": 15,
-          "why": "Brent 布蘭特單日跌 -6.07%（跌逾 3%）"
-        },
-        {
-          "key": "tw",
-          "name": "前一日台股表現",
-          "score": 5,
-          "why": "加權指數漲 1,960 點（漲逾 500 點）"
-        }
-      ]
-    },
     "2026-11-11": {
       "date": "2026-11-11",
       "run_time": "2026-11-11 08:12",
@@ -1319,6 +1281,56 @@
           "why": "費半盤後漲跌 -0.02%（±3% 之間，0 分）"
         }
       ]
+    },
+    "2026-12-11": {
+      "date": "2026-12-11",
+      "run_time": "2026-12-11 08:07",
+      "total": 50,
+      "direction": "觀望",
+      "items": [
+        {
+          "key": "us",
+          "name": "最新費半表現",
+          "score": 5,
+          "why": "費半指數跌 -4.69%（跌逾 3%）"
+        },
+        {
+          "key": "cpi",
+          "name": "最新美國 CPI",
+          "score": 5,
+          "why": "超出市場預期"
+        },
+        {
+          "key": "nfp",
+          "name": "最新美國非農就業",
+          "score": 15,
+          "why": "低於市場預期"
+        },
+        {
+          "key": "oil",
+          "name": "最新國際油價（Brent 布蘭特）",
+          "score": 10,
+          "why": "Brent 布蘭特單日漲跌 -0.39%（未達 ±3%）"
+        },
+        {
+          "key": "tw",
+          "name": "前一日台股表現",
+          "score": 10,
+          "why": "加權指數 +247 點（未達 ±500 點）"
+        },
+        {
+          "key": "nvda",
+          "name": "最新 NVDA 收盤表現",
+          "score": 5,
+          "why": "NVDA 跌 -5.46%（跌逾 3%）"
+        },
+        {
+          "key": "sox_post",
+          "name": "最新費半盤後交易",
+          "score": 0,
+          "why": "費半盤後漲跌 -0.02%（±3% 之間，0 分）"
+        }
+      ]
     }
   },
   "history": [
@@ -1941,6 +1953,26 @@
       "stopped": true,
       "sim_mode": "stop_loss",
       "recorded_at": "2026-12-10 11:31"
+    },
+    {
+      "date": "2026-12-11",
+      "total": 50,
+      "direction": "觀望",
+      "ref": 38968.0,
+      "last": 36845.0,
+      "diff": -2123.0,
+      "hit": null,
+      "pnl": null,
+      "entry": 37479.0,
+      "entry_time": "09:01",
+      "hi": 37479.0,
+      "lo": 36600.0,
+      "stop": null,
+      "stop_pts": null,
+      "qty": null,
+      "stopped": null,
+      "sim_mode": "stop_loss",
+      "recorded_at": "2026-12-11 11:32"
     }
   ]
 }
