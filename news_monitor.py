@@ -142,31 +142,10 @@ FINANCIAL_CALENDAR = [  # 年度滾動資料表（年份無關命名，每年 12
 # 星期中文對照（datetime.weekday(): 0=Monday）
 _WEEKDAY_ZH = ['一', '二', '三', '四', '五', '六', '日']
 
-# ── [2026-12-15] SemiAnalysis 免費文章：07:00／08:00 所有新聞區塊的共用補充來源 ──
+# ── [2026-12-15] SemiAnalysis 免費文章：07:00／08:00 各新聞區塊的共用來源 ──
+# 以「來源」身份加入各區塊既有抓取／關鍵字過濾流程，不使用額外附掛小節。
 SEMIANALYSIS_FEED_URL = 'https://semianalysis.substack.com/feed'
 SEMIANALYSIS_MAX_AGE_DAYS = 7      # 僅收錄近 7 天免費文章
-SEMIANALYSIS_MAX_PER_BLOCK = 3     # 每區塊最多附掛篇數（相關文章優先）
-# 各區塊主題關鍵字：命中者優先排在前面（未命中仍會補上最新文章）
-SEMIANALYSIS_BLOCK_KEYWORDS = {
-    'top':       ['nvidia', 'nvda', 'apple', 'microsoft', 'google', 'alphabet',
-                  'amazon', 'meta', 'tesla', 'openai', 'spacex', 'anthropic',
-                  'tsmc', 'broadcom', 'amd', 'intel', 'asml', 'samsung',
-                  'tpu', 'gpu', 'ai', 'datacenter'],
-    'earnings':  ['earnings', 'revenue', 'results', 'guidance', 'quarter',
-                  'profit', 'margin', 'forecast', 'sales'],
-    'hot_topics': ['nvidia', 'nvda', 'apple', 'microsoft', 'google', 'amazon',
-                   'meta', 'tesla', 'openai', 'spacex', 'anthropic', 'claude',
-                   'tsmc'],
-    'sox':       ['tsmc', 'intel', 'samsung', 'asml', 'nvidia', 'amd', 'euv',
-                  'wafer', 'foundry', 'hbm', 'memory', 'packaging', 'chip'],
-    'vip':       ['jensen', 'elon', 'trump', 'congress', 'senate', 'stake',
-                  'stock', 'trade'],
-    'ipo':       ['ipo', 'listing', 'offering', 'spac', 'public', 'debut'],
-    'economic':  ['cpi', 'inflation', 'fed', 'rate', 'jobs', 'labor',
-                  'payroll', 'gdp', 'economy', 'tariff'],
-    'calendar':  ['fed', 'cpi', 'earnings', 'results'],
-    'sentiment': ['nvidia', 'tsmc', 'semiconductor', 'sox', 'ai', 'gpu'],
-}
 
 
 class NewsMonitor:
@@ -1832,7 +1811,32 @@ class NewsMonitor:
                 src_name = source.get("name", "unknown")
                 logger.warning(f"[Economic News] {src_name} fetch error: {e}")
                 continue
-        
+
+        # ── [2026-12-16] SemiAnalysis 免費文章做為來源之一 ────────────────
+        # 與其他來源套用同一組 economic_keywords、7 日內、標題去重規則；
+        # 通過過濾者才以一般新聞項目呈現（非額外附掛小節）。
+        for it in self.fetch_semianalysis_free_articles():
+            combined = (it['title'] + ' ' + it['summary']).lower()
+            if not any(kw.lower() in combined for kw in economic_keywords):
+                continue
+            if (now - it['published']).days > 7:
+                continue
+            dedup_key = hashlib.md5(it['title'].encode("utf-8")).hexdigest()
+            if dedup_key in self._economic_news_sent:
+                continue
+            self._economic_news_sent[dedup_key] = now
+            results.append({
+                'title':            it['title'],
+                'title_zh':         it['title_zh'],
+                'summary':          it['summary'],
+                'summary_zh':       '',
+                'source':           'SemiAnalysis',
+                'link':             it['link'],
+                'published':        it['published'].strftime('%Y-%m-%d %H:%M'),
+                'published_parsed': it['published'].timetuple()[:6],
+                'heat_score':       0,
+            })
+
         # 排序: 最新的在前
         results.sort(key=lambda x: x.get("published_parsed", (0,)), reverse=True)
 
@@ -1945,7 +1949,7 @@ class NewsMonitor:
         section += (
             "📰 資料來源: "
             "CNBC / WSJ / Bloomberg / MarketWatch / Yahoo Finance / "
-            "FT / Seeking Alpha / TechNews / MacroMicro / Digitimes\n"
+            "FT / Seeking Alpha / TechNews / MacroMicro / Digitimes / SemiAnalysis\n"
         )
         section += "⚠️ 改採與熱門財經新聞相同的媒體 RSS 來源，不再使用官方 BLS API\n"
         return section
@@ -1988,6 +1992,23 @@ class NewsMonitor:
         for source in self.news_sources:
             articles = self.fetch_rss_feed(source)
             all_articles.extend(articles)
+
+        # ── [2026-12-16] SemiAnalysis 免費文章做為來源之一 ─────────────────
+        # 與其他 RSS 來源一樣轉成相同結構後，共用下方 TOPIC_KEYWORDS 過濾
+        # （七巨頭 + OpenAI/SpaceX/Anthropic）與熱度排序，不另設附掛區塊。
+        for it in self.fetch_semianalysis_free_articles():
+            age_hours = (datetime.now() - it['published']).total_seconds() / 3600
+            all_articles.append({
+                'source':     'SemiAnalysis',
+                'base_url':   'https://newsletter.semianalysis.com',
+                'title':      it['title'],
+                'title_zh':   it['title_zh'],
+                'link':       it['link'],
+                'summary':    it['summary'],
+                'published':  it['published'],
+                'heat_score': max(0, 100 - age_hours * 2)
+                              + min(len(it['summary']) / 100, 50),
+            })
 
         # ── 主題過濾:只保留相關文章 ───────────────────────────────────────
         before = len(all_articles)
@@ -2232,6 +2253,32 @@ class NewsMonitor:
             except Exception as e:
                 logger.warning(f"  [{src['name']}] keyword filter error: {e}")
 
+        # ── [2026-12-16] SemiAnalysis 免費文章做為來源之一 ────────────────
+        # 與其他來源相同：須通過 _match_politician 與 _vip_is_trade_news 過濾。
+        for it in self.fetch_semianalysis_free_articles():
+            title = it['title']
+            combined = f"{title} {it['summary']}"
+            matched = self._match_politician(combined)
+            if not matched or not self._vip_is_trade_news(combined):
+                continue
+            link = it['link']
+            norm_key = (self._norm_news_title(title), matched['name'])
+            if link in seen_links or norm_key in seen_norm:
+                continue
+            seen_links.add(link)
+            seen_norm.add(norm_key)
+            if (datetime.now() - it['published']).days > self.vip_max_age_days:
+                continue
+            results.append({
+                'source':     'SemiAnalysis',
+                'politician': matched['name'],
+                'category':   matched['category'],
+                'title':      title,
+                'title_zh':   it['title_zh'],
+                'link':       link,
+                'published':  it['published'],
+            })
+
         # ── 補充 MacroMicro 財經M平方(科技名人/總經相關)──────────────────
         try:
             mm_feed = feedparser.parse('https://www.macromicro.me/feed')
@@ -2351,7 +2398,8 @@ class NewsMonitor:
         section += f"{'='*40}\n"
         section += (
             "📊 資料來源: Google News 查詢（CNBC ／ 華爾街日報 ／ Bloomberg ／ "
-            "MarketWatch ／ Yahoo Finance ／ Benzinga ／ MarketBeat 等財經媒體報導）\n"
+            "MarketWatch ／ Yahoo Finance ／ Benzinga ／ MarketBeat ／ "
+            "SemiAnalysis 等財經媒體／研究來源報導）\n"
         )
         section += f"🕐 收錄範圍: 近 {self.vip_max_age_days} 天內之名人交易相關報導\n"
         section += "📋 官方持倉數據: 詳見下方 SEC 13F 官方申報區塊\n"
@@ -3079,11 +3127,24 @@ class NewsMonitor:
             'ipo', '上市', '首次公開募股', '掛牌', '公開發行',
         ]
 
+        # [2026-12-16] SemiAnalysis 免費文章做為來源之一：沿用下方相同的
+        # IPO 關鍵字、7 日去重與標題翻譯流程。
+        ipo_rss_sources = list(ipo_rss_sources) + [
+            {'name': 'SemiAnalysis', 'url': '', 'sa': True}]
+
         for src in ipo_rss_sources:
             try:
-                resp = requests.get(src['url'], headers=headers, timeout=15)
-                feed = feedparser.parse(resp.text if resp.ok else src['url'])
-                entries = feed.entries[:40]
+                if src.get('sa'):
+                    entries = [{
+                        'title':            it['title'],
+                        'summary':          it['summary'],
+                        'link':             it['link'],
+                        'published_parsed': it['published'].timetuple()[:6],
+                    } for it in self.fetch_semianalysis_free_articles()]
+                else:
+                    resp = requests.get(src['url'], headers=headers, timeout=15)
+                    feed = feedparser.parse(resp.text if resp.ok else src['url'])
+                    entries = feed.entries[:40]
                 logger.debug(f"  [IPO] {src['name']}: fetched {len(entries)} entries")
                 for entry in entries:
                     try:
@@ -3213,7 +3274,8 @@ class NewsMonitor:
             "<a href=\"https://seekingalpha.com/\">Seeking Alpha</a> ／ "
             "<a href=\"https://technews.tw/\">科技新報</a> ／ "
             "<a href=\"https://www.macromicro.me/\">財經M平方</a> ／ "
-            "<a href=\"https://www.digitimes.com.tw/\">Digitimes</a>\n"
+            "<a href=\"https://www.digitimes.com.tw/\">Digitimes</a> ／ "
+            "<a href=\"https://semianalysis.substack.com/\">SemiAnalysis（免費文章）</a>\n"
         )
         section += "⚠️ 同一 IPO 訊息不重複推播\n"
         return section
@@ -3344,11 +3406,24 @@ class NewsMonitor:
                     patterns.append(info['zh'].lower())
             company_patterns[ticker] = patterns
 
+        # [2026-12-16] SemiAnalysis 免費文章做為來源之一：沿用下方完全相同的
+        # 財報關鍵字、七巨頭匹配、7 日內、標題去重與翻譯流程。
+        earnings_rss_sources = list(earnings_rss_sources) + [
+            {'name': 'SemiAnalysis', 'url': '', 'sa': True}]
+
         for src in earnings_rss_sources:
             try:
-                resp = requests.get(src['url'], headers=headers, timeout=15)
-                feed = feedparser.parse(resp.text if resp.ok else src['url'])
-                entries = feed.entries[:40]
+                if src.get('sa'):
+                    entries = [{
+                        'title':            it['title'],
+                        'summary':          it['summary'],
+                        'link':             it['link'],
+                        'published_parsed': it['published'].timetuple()[:6],
+                    } for it in self.fetch_semianalysis_free_articles()]
+                else:
+                    resp = requests.get(src['url'], headers=headers, timeout=15)
+                    feed = feedparser.parse(resp.text if resp.ok else src['url'])
+                    entries = feed.entries[:40]
                 logger.debug(f"  [Earnings] {src['name']}: fetched {len(entries)} entries")
                 for entry in entries:
                     try:
@@ -3472,7 +3547,8 @@ class NewsMonitor:
             "<a href=\"https://seekingalpha.com/\">Seeking Alpha</a> ／ "
             "<a href=\"https://technews.tw/\">科技新報</a> ／ "
             "<a href=\"https://www.macromicro.me/\">財經M平方</a> ／ "
-            "<a href=\"https://www.digitimes.com.tw/\">Digitimes</a>\n"
+            "<a href=\"https://www.digitimes.com.tw/\">Digitimes</a> ／ "
+            "<a href=\"https://semianalysis.substack.com/\">SemiAnalysis（免費文章）</a>\n"
         )
         section += "⚠️ 同一財報訊息不重複推播\n"
         return section
@@ -3568,35 +3644,6 @@ class NewsMonitor:
             self._sa_cache_time = now
             return self._sa_articles or []
         return items
-
-    def _format_semianalysis_subsection(self, block: str = '') -> str:
-        """[2026-12-15] 各區塊附掛的「SemiAnalysis 免費文章」小節。
-
-        標題已英翻中、附原文連結（Telegram HTML 超連結）；依區塊主題
-        關鍵字優先排序，最多 SEMIANALYSIS_MAX_PER_BLOCK 篇。
-        """
-        try:
-            items = self.fetch_semianalysis_free_articles()
-        except Exception as e:
-            logger.debug(f"[SemiAnalysis] subsection skipped: {e}")
-            return ''
-        if not items:
-            return ''
-
-        kws = SEMIANALYSIS_BLOCK_KEYWORDS.get(block) or []
-        if kws:
-            def _rel(it: Dict) -> int:
-                text = (str(it.get('title', '')) + ' '
-                        + str(it.get('summary', ''))).lower()
-                return 0 if any(k in text for k in kws) else 1
-            items = sorted(items, key=_rel)   # 穩定排序：相關優先，其餘新→舊
-
-        out = "\n\U0001f4e1 <b>SemiAnalysis 免費文章</b>\n"
-        for it in items[:SEMIANALYSIS_MAX_PER_BLOCK]:
-            zh = it.get('title_zh') or it.get('title') or ''
-            out += (f"  \u2022 <a href=\"{html.escape(it.get('link', ''), quote=True)}\">"
-                    f"{html.escape(zh)}</a>\n")
-        return out
 
     def fetch_ai_momentum_news(self) -> List[Dict]:
         """
@@ -4017,7 +4064,7 @@ class NewsMonitor:
             section += "\n📭 今日無資料（來源暫時失效或遭封鎖）\n"
 
         section += f"{'='*40}\n"
-        section += ("📋 來源: Google News（Reddit 華爾街板＋中文財經）"
+        section += ("📋 來源: Google News（Reddit 華爾街板＋中文財經）＋ SemiAnalysis 免費文章"
                     "｜過濾: 美股七巨頭 + SpaceX(SPCX) + Anthropic(ANT) 相關文章\n")
         return section
 
@@ -5353,14 +5400,9 @@ class NewsMonitor:
             _sum_disp = article.get('summary_zh') or article.get('summary') or ''
             message += '   摘要: ' + html.escape(_sum_disp[:150]) + '...\n\n'
 
-        # [2026-12-15] 熱門財經區塊附掛 SemiAnalysis 免費文章（07:00）
-        if send_morning:
-            message += self._format_semianalysis_subsection('top')
-
         # 附加政治人物交易揭露(媒體報導來源)
         if politician_trades is not None and send_main:
             message += self._format_politician_trades_section(politician_trades)
-            message += self._format_semianalysis_subsection('vip')
 
         # 附加 SEC 官方 13F 持倉揭露 + CNBC/WSJ 媒體報導(合併在同一區塊)
         # ―― [2026-11-18] 依用戶指示取消 13F 官方＋媒體報導區塊推播 ――
@@ -5368,16 +5410,14 @@ class NewsMonitor:
         # ―― [2026-06-25] IPO:IPO 重要訊息 ―――――――――――――――――――――――――――――――――
         if ipo_news is not None and send_main:
             message += self._format_ipo_section(ipo_news)
-            message += self._format_semianalysis_subsection('ipo')
         
         # ―― [2026-06-25] 美股財報:美股財報公布(科技七巨頭)――――――――――――――――――――――
         if earnings_news is not None and send_morning:
             message += self._format_earnings_section(earnings_news)
-            message += self._format_semianalysis_subsection('earnings')
         
         # ―― [2026-08-17] AI 動能:AI 動能觀察(資本支出 & Token 需求)―――――――
         # ―― [2026-10-20] AI 相關公司債:殖利率>10% 的公司(併入 AI 動能區塊)――
-        # （AI 動能區塊本身已內含 SemiAnalysis 免費文章，不再重複附掛小節）
+        # （SemiAnalysis 免費文章已做為本區塊來源之一，在 fetch 階段即併入）
         if ai_momentum_news is not None and send_main:
             message += self._format_ai_momentum_section(ai_momentum_news,
                                                         ai_bond_data=ai_bond_data)
@@ -5385,7 +5425,6 @@ class NewsMonitor:
         # ―― [2026-06-27] 經濟指標:美國勞工部(BLS) 官方經濟指標 ―――――――――――――――
         if (economic_indicators is not None or economic_news) and send_main:
             message += self._format_economic_section(economic_indicators, economic_news=economic_news)
-            message += self._format_semianalysis_subsection('economic')
 
         # ―― [2026-06-25] ICT/AI 活動:ICT/AI 活動資訊(美/中/台,未來三個月) ――――――
         if ict_ai_events is not None and send_main:
@@ -5394,7 +5433,6 @@ class NewsMonitor:
         # ―― [2026-09-01] 財經行事曆:財經行事曆(未來 30 天) ―――――――――――――――
         if financial_calendar is not None and send_main:
             message += self._format_financial_calendar_section(financial_calendar)
-            message += self._format_semianalysis_subsection('calendar')
 
         # ―― [2026-10-16] 台指期多空指標:三大法人臺股期貨未平倉淨部位 ――――――
         # ―― [2026-11-02] 依用戶指示自 08:00 主推播移除此區塊（保留診斷端點）―
@@ -5402,22 +5440,19 @@ class NewsMonitor:
         # ―― [2026-10-16] 自訂多空評分指標:五項指標合計分數(做多/做空)――――
         if sentiment_index is not None and send_main:
             message += self._format_sentiment_index_section(sentiment_index)
-            message += self._format_semianalysis_subsection('sentiment')
 
         # ―― [2026-09-30] 投資熱門話題:Reddit 美股×AI 當日熱門前 10 ―――――――
         if hot_topics is not None and send_morning:
             message += self._format_hot_topics_section(hot_topics)
-            message += self._format_semianalysis_subsection('hot_topics')
 
         # ―― [2026-11-06] 費半表現:SOX 指數收盤＋成分股漲跌幅各前五名 ――――
         if sox_data is not None and send_morning:
             message += self._format_sox_section(sox_data)
-            message += self._format_semianalysis_subsection('sox')
 
         # 統一的結尾（兩個時段各自收尾）
         message += '\n========================================\n'
         message += '\U0001f916 由 WorkBuddy 新聞監控系統自動生成\n'
-        message += '\U0001f4f0 新聞來源: CNBC & Wall Street Journal（各新聞區塊另附 SemiAnalysis 免費文章）'
+        message += '\U0001f4f0 新聞來源: CNBC & Wall Street Journal 等（含 SemiAnalysis 免費文章，皆通過各區塊過濾條件）'
 
         return message
 
@@ -5558,7 +5593,10 @@ class NewsMonitor:
             try:
                 logger.info("Fetching hot topics (Reddit US stocks x AI)...")
                 from topics_monitor import fetch_hot_topics
-                hot_topics = fetch_hot_topics()
+                # [2026-12-16] 傳入 SemiAnalysis 免費文章做為來源之一；
+                # 是否收錄由 topics_monitor 的追蹤對象關鍵字過濾決定。
+                hot_topics = fetch_hot_topics(
+                    sa_items=self.fetch_semianalysis_free_articles())
             except Exception as e:
                 logger.error(f"Hot topics fetch failed, will skip: {e}")
 

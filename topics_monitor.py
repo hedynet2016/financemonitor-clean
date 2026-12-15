@@ -273,17 +273,42 @@ def fetch_google_news_hot(n=GNEWS_N):
 
 # ── 整合入口 ───────────────────────────────────────────────────────
 
-def fetch_hot_topics():
+def fetch_hot_topics(sa_items=None):
     """收集投資熱門話題：社群／中文財經新聞（Reddit 為備援）。
 
     [2026-11-16] 取消 Yahoo 熱門搜尋 Top 8，僅保留 Google News 主來源。
     [2026-11-20] 限縮為追蹤對象相關文章：美股七巨頭 + SPCX(SpaceX) + ANT(Anthropic)。
+    [2026-12-16] SemiAnalysis 免費文章加入為來源之一，同樣須通過
+                  COMPANY_KEYWORDS（七巨頭 + SpaceX + Anthropic）過濾。
     """
     topics = {"news": [], "reddit": []}
     try:
         topics["news"] = fetch_google_news_hot()
     except Exception as e:
         logger.error("[Topics] Google News 例外: %s", e)
+
+    # ── SemiAnalysis 免費文章：與其他來源套用同一個追蹤對象關鍵字過濾 ──
+    if sa_items:
+        sa_hot = []
+        seen = {str(it.get('title', '')).lower()[:60] for it in topics["news"]}
+        for it in sa_items:
+            title = str(it.get('title') or '').strip()
+            if not title or not _matches_companies(title):
+                continue
+            key = title.lower()[:60]
+            if key in seen:
+                continue
+            seen.add(key)
+            sa_hot.append({
+                'title':    title,
+                'title_zh': it.get('title_zh') or '',
+                'url':      it.get('link') or '',
+                'source':   'SemiAnalysis',
+            })
+        if sa_hot:
+            topics["news"].extend(sa_hot[:GNEWS_N])
+            logger.info("[Topics] SemiAnalysis 追蹤對象命中: %d 篇", len(sa_hot))
+
     if not topics["news"]:
         # 主力來源空時，才花時間試 Reddit（大概率已封鎖）
         try:

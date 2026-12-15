@@ -1024,7 +1024,7 @@ def tasks_view():
       <div class="fw-bold mb-1">AI 動能觀察（資本支出 &amp; Token 需求）</div>
       <div class="mb-2"><span class="source-tag">11 來源</span> <span class="filter-tag">AI capex / token demand 關鍵字</span> <span class="filter-tag">1 週內</span> <span class="filter-tag">7 日去重</span></div>
       <div><small class="text-muted">追蹤企業：</small> 台積電(TSMC) &bull; AVGO &bull; CRWV &bull; AMZN &bull; MSFT &bull; GOOGL &bull; NVDA &bull; LITE &bull; <b>SPCX(SpaceX)</b> &bull; <b>ANT(Anthropic)</b>（2026-11-20 新增）</div>
-      <div><small class="text-muted">SemiAnalysis（2026-11-18 新增）：</small> Substack feed 抓取免費文章（完全付費文章自動排除），標題英翻中＋超連結；主題即 AI 基建，命中關鍵字即收錄、不需企業匹配。<b>2026-12-15 起擴及 07:00／08:00 所有新聞區塊</b>（熱門財經、美股財報、投資熱門話題、費半表現、VIP 交易、IPO、經濟指標、財經行事曆、多空評分）：每區塊附掛最多 3 篇近 7 天免費文章，依區塊主題關鍵字優先排序、標題英翻中並附原文超連結</div>
+      <div><small class="text-muted">SemiAnalysis（2026-11-18 新增）：</small> Substack feed 抓取免費文章（完全付費文章自動排除），標題英翻中＋超連結；主題即 AI 基建，命中關鍵字即收錄、不需企業匹配。<b>2026-12-16 起以「來源」身份加入 07:00／08:00 的新聞型區塊</b>（熱門財經、美股財報、投資熱門話題、VIP 交易、IPO、經濟指標；AI 動能原已加入）：文章須通過各區塊原本設定的關鍵字／去重／天數過濾才會出現在該區塊，不再另外附掛小節；財經行事曆、多空評分、費半表現為純數據區塊，無文章來源過濾機制故不適用</div>
     </div>
   </div>
 </div>
