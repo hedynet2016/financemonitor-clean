@@ -2041,6 +2041,26 @@
       "stopped": true,
       "sim_mode": "stop_loss",
       "recorded_at": "2026-12-14 11:31"
+    },
+    {
+      "date": "2026-12-16",
+      "total": 65,
+      "direction": "做多",
+      "ref": 36141.0,
+      "last": 36681.0,
+      "diff": 540.0,
+      "hit": true,
+      "pnl": -3000.0,
+      "entry": 35630.0,
+      "entry_time": "09:00",
+      "hi": 36484.0,
+      "lo": 35101.0,
+      "stop": 35600.0,
+      "stop_pts": 30,
+      "qty": 2,
+      "stopped": true,
+      "sim_mode": "stop_loss",
+      "recorded_at": "2026-12-16 11:30"
     }
   ]
 }
