@@ -1107,8 +1107,8 @@ def tasks_view():
       <div class="mb-2"><span class="source-tag">Yahoo Finance</span> <span class="source-tag">TradingView 經濟行事曆</span> <span class="source-tag">證交所 FMTQIK</span> <span class="filter-tag">第 1~6 項各 5/10/15 分</span> <span class="filter-tag">第 7 項 −10/0/+10 分</span> <span class="filter-tag">合計 20~100 分</span></div>
       <div><small class="text-muted">七項指標：</small> ① 最新費半表現（費城半導體指數 ^SOX 單日漲跌幅：漲&gt;3% 15分／跌&gt;3% 5分／其間 10分，2026-12-02 起門檻 3%；2026-11-06 起取代美股前 20 大）&bull; ② 美國 CPI（實際 vs 預期）&bull; ③ 美國非農就業（實際 vs 預期）&bull; ④ 國際油價（Brent 布蘭特單日漲跌 ±3%）&bull; ⑤ 前一日台股（加權指數漲跌點數）&bull; ⑥ NVDA 收盤表現（單日漲跌幅：漲&gt;3% 15分／跌&gt;3% 5分／其間 10分，2026-11-20 新增）&bull; ⑦ 費半盤後交易（盤後漲跌幅：漲&gt;3% +10分／跌&gt;3% −10分／其餘 0分，2026-12-02 起雙向計分；2026-12-01 新增）</div>
       <div><small class="text-muted">判定：</small> 合計 &gt; 60 分 → 建議做多 🔴；&lt; 50 分 → 建議做空 🟢；50 ~ 60 分 → 觀望 ⚪（判定門檻維持原始標準 &gt;60／&lt;50，不隨項數調整）</div>
-      <div><small class="text-muted">比對：</small> 11:30 台股推播以台指期（TXF 對昨結算）比對方向命中率並累計近 10 次勝率</div>
-      <div><small class="text-muted">診斷：</small> <code>/api/sentiment-test</code> &bull; <code>/api/state-log</code></div>
+      <div><small class="text-muted">比對：</small> 11:30 台股推播以台指期（TXF 對昨結算）比對方向命中率並累計近 10 次勝率；<b>2026-12-18 修正</b>：命中比對不再依附於台指期報價區塊，即使期交所即時來源失效仍會輸出 08:00 訊號、近期命中率與明確原因；期交所 MIS 改為首頁 cookie 預熱＋逐商品退避重試，並有當日最近成功快照降級（快取時標註「非即時」）</div>
+      <div><small class="text-muted">診斷：</small> <code>/api/sentiment-test</code> &bull; <code>/api/state-log</code> &bull; <code>/api/fut-pnl-test</code>（含 <code>taifex_diag</code>／<code>quote_stale</code>）</div>
     </div>
   </div>
 </div>
@@ -1425,6 +1425,10 @@ def api_fut_pnl_test():
             },
             "quotes": {k: {kk: v[kk] for kk in ("name", "last", "diff", "ref") if kk in v}
                        for k, v in (quotes or {}).items()},
+            "taifex_diag": list(getattr(mon, '_taifex_diag', []) or []),
+            "quote_stale": bool(getattr(mon, '_taifex_quote_stale', False)),
+            "quote_cache_time": getattr(mon, '_taifex_quote_time', ''),
+            "quote_cache_count": len(mon._load_taifex_quote_cache()),
             "state": rec,
             "sim": sim,
         })

@@ -751,7 +751,7 @@ def evaluate_signal(date_str: str, ref: float, last: float,
     """依 08:00 建議方向計算當日命中結果（不寫檔）
 
     命中定義：建議做多且台指期上漲，或建議做空且台指期下跌；
-    觀望（65 ~ 75 分）不列入命中率。
+    觀望不列入命中率。
 
     [2026-10-22] 模擬損益改為使用者指定規格（由 stock_monitor 傳入 sim）：
       多單 5 口、停損 20 點；空單 2 口、停損 50 點；單向最大虧損 5,000 元
@@ -932,8 +932,18 @@ def format_section(idx: Dict) -> str:
 
 
 # ── 11:30 命中率比對區塊（由 stock_monitor 呼叫）──────────────────
+def _hit_stats_lines() -> List[str]:
+    """[2026-12-18] 即使當日無法比對，仍顯示既有近 10 次命中率。"""
+    st = hit_stats()
+    if not st['total']:
+        return []
+    return [f"　📈 近 {st['total']} 次命中率：<b>{st['rate']:.0f}%</b>"
+            f"（{st['hits']}/{st['total']}）"]
+
+
 def format_hitrate_section(taifex: Dict, run_time: Optional[datetime] = None,
-                           sim: Optional[Dict] = None) -> str:
+                           sim: Optional[Dict] = None,
+                           stale: bool = False, quote_time: str = '') -> str:
     """以台指期（TXF）漲跌比對 08:00 建議方向
 
     Args:
@@ -941,6 +951,8 @@ def format_hitrate_section(taifex: Dict, run_time: Optional[datetime] = None,
                 {symbol,name,last,diff,diff_rate,ref,volume,date,time}
         sim:    stock_monitor._simulate_fut_pnl() 的模擬結果（含停損規格）；
                 [2026-10-22] 有傳入時，模擬損益改以 09:00 進場價與停損計算
+        stale:  [2026-12-18] 台指期是否改用當日最近成功快照（非即時）
+        quote_time: 快取時間（HH:MM），stale=True 時用於誠實標示比對基準
     """
     run_time = run_time or now_tpe()
     date_str = run_time.strftime('%Y-%m-%d')
@@ -948,11 +960,13 @@ def format_hitrate_section(taifex: Dict, run_time: Optional[datetime] = None,
     sig = get_signal(date_str)
     if not sig:
         lines.append("　📭 今日無 08:00 評分紀錄（無法比對）")
+        lines.extend(_hit_stats_lines())
         return "\n".join(lines) + "\n"
 
     if not taifex or taifex.get('last') is None:
         lines.append(f"　📊 08:00 評分 {sig.get('total')} 分 → 建議 {sig.get('direction')}")
-        lines.append("　⚠️ 無法取得台指期報價，暫不比對")
+        lines.append("　⚠️ 無法取得台指期報價，暫不比對（不列入今日命中率）")
+        lines.extend(_hit_stats_lines())
         return "\n".join(lines) + "\n"
 
     ref = taifex.get('ref') or 0
@@ -961,30 +975,33 @@ def format_hitrate_section(taifex: Dict, run_time: Optional[datetime] = None,
         ref = last - (taifex.get('diff') or 0)
     rec = record_hit(date_str, ref, last, sim=sim)
     direction = sig.get('direction')
+    stamp = f"{quote_time or '今日'} 快照" if stale else "11:30"
     lines.append(f"　📊 08:00 評分 <b>{sig.get('total')} 分</b> → 建議 <b>{direction}</b>")
-    lines.append(f"　基準：昨結算 {ref:,.0f} → 11:30 <b>{last:,.0f}</b>"
+    if stale:
+        lines.append(f"　⚠️ 期交所即時來源失效，本則以 {stamp}比對（非 11:30 即時價）")
+    lines.append(f"　基準：昨結算 {ref:,.0f} → {stamp} <b>{last:,.0f}</b>"
                  f"（{last - ref:+,.0f} 點）")
     if rec and rec.get('hit') is True:
         lines.append("　✅ <b>命中</b>（方向一致）")
     elif rec and rec.get('hit') is False:
         lines.append("　❌ <b>未命中</b>（方向相反）")
     else:
-        lines.append("　⚪ 觀望（65 ~ 75 分），不列入命中率")
+        lines.append(f"　⚪ 觀望（{BEAR_THRESHOLD} ~ {BULL_THRESHOLD} 分），不列入命中率")
     if rec and rec.get('pnl') is not None:
         pnl = rec['pnl']
         side = (sim or {}).get('long' if direction == '做多' else 'short') or {}
-        spec = (f"{rec.get('entry_time') or '09:00'} 進場 小台×{side.get('qty')}、"
-                f"停損 {side.get('stop_pts')} 點")
+        if side:
+            spec = (f"{rec.get('entry_time') or '09:00'} 進場 小台×{side.get('qty')}、"
+                    f"停損 {side.get('stop_pts')} 點")
+        else:
+            spec = "無進場基準，舊制小台×5＋微台×5"
         if rec.get('stopped'):
             lines.append(f"　⛔ <b>已觸及停損</b>（{spec}，停損價 {rec.get('stop'):,.0f}）")
         lines.append(f"　💰 依建議方向模擬損益（{spec}）："
                      f"<b>{'+' if pnl >= 0 else '−'}{abs(pnl):,.0f} 元</b>")
     elif rec and rec.get('hit') is None:
         lines.append("　💰 觀望不下單（模擬損益 0 元）")
-    st = hit_stats()
-    if st['total']:
-        lines.append(f"　📈 近 {st['total']} 次命中率：<b>{st['rate']:.0f}%</b>"
-                     f"（{st['hits']}/{st['total']}）")
+    lines.extend(_hit_stats_lines())
     return "\n".join(lines) + "\n"
 
 
