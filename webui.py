@@ -641,7 +641,7 @@ def settings():
           <tr><td><b>每半小時</b></td><td>股市監控（美股跌幅 &gt;3% 個股 + ETF；台股監控清單 7+7 檔個股/ETF 即時成交量排行＋跌幅排行＋台指期）</td><td><span class="badge bg-secondary">監控</span></td></tr>
           <tr><td><b>{{'%02d:00' % dc.news_hour}}</b></td><td>新聞 + 經濟指標 + AI 動能觀察 + 財經行事曆 + 投資熱門話題 推播</td><td><span class="badge bg-secondary">監控</span></td></tr>
           <tr><td><b>{{'%02d:00' % dc.events_hour}}</b></td><td>活動推播（ICT/AI 活動，2026-06-25 啟用）</td><td><span class="badge bg-secondary">監控</span></td></tr>
-          <tr><td><b>16:00</b></td><td>商品追蹤（雅虎拍賣 9 關鍵字：固定 3 賣場 + 雙北地區同類 3C 店家）</td><td><span class="badge bg-secondary">監控</span></td></tr>
+          <tr><td><b>16:00</b></td><td>商品追蹤（雅虎拍賣 12 關鍵字：固定 3 賣場 + 雙北地區同類 3C 店家）</td><td><span class="badge bg-secondary">監控</span></td></tr>
           <tr><td><b>09:00</b></td><td>自動備份 logs → GitHub</td><td><span class="badge bg-info">排程器</span></td></tr>
         </tbody>
       </table>
@@ -930,10 +930,14 @@ def tasks_view():
     # [2026-12-22] 直接讀取兩個 14:00／16:00 推播的實際過濾常數，
     # 讓 /tasks 揭示的關鍵字永遠與程式碼一致（import 失敗時才用靜態備援）。
     try:
-        from news_monitor import ICT_EVENT_KEYWORDS, ALLEVENTS_URL
+        from news_monitor import (ICT_EVENT_KEYWORDS, ALLEVENTS_URL,
+                                  ICT_EVENT_MAX_AGE_DAYS, ICT_EVENT_DEDUP_DAYS,
+                                  ICT_EVENT_MAX_ITEMS)
     except Exception:
-        ICT_EVENT_KEYWORDS = ["AI", "Openclaw", "Hermes", "Gemini", "Claude"]
+        ICT_EVENT_KEYWORDS = ["AI", "Openclaw", "Hermes", "Gemini", "Claude",
+                              "n8n", "Muse", "Chatgpt"]
         ALLEVENTS_URL = "https://allevents.in/taipei/photography"
+        ICT_EVENT_MAX_AGE_DAYS, ICT_EVENT_DEDUP_DAYS, ICT_EVENT_MAX_ITEMS = 30, 7, 30
     try:
         import product_monitor as _pm
         product_keywords = list(_pm.KEYWORDS)
@@ -946,9 +950,9 @@ def tasks_view():
         product_cats = sorted(_pm.C3_CAT0_IDS)
     except Exception:
         product_keywords = ["NUC", "Airpod", "Apple Watch", "MacBook", "iMac",
-                            "Acer", "MSI", "Lenovo", "Surface"]
+                            "Acer", "MSI", "Lenovo", "Surface", "螢幕", "Dell", "display"]
         product_shops = ["樺仔二手電腦", "點子3C", "US3C"]
-        product_min, product_max = 2000, 15000
+        product_min, product_max = 10000, 15000
         product_listing_days = product_dedup_days = 7
         product_max_items = 30
         product_locations = ["台北市", "新北市"]
@@ -963,7 +967,7 @@ def tasks_view():
     <table class="table table-dark table-borderless mb-0">
       <tr><td class="text-muted" style="width:200px">每日早鳥推播</td><td><b>{morning_hour:02d}:00 台北時間</b> — 熱門財經新聞／美股財報公布／投資熱門話題／費半表現（SOX 指數＋成分股漲跌幅前五名，2026-11-06 啟用）</td></tr>
       <tr><td class="text-muted">每日主推播</td><td><b>{news_hour:02d}:00 台北時間</b> — VIP交易/IPO/AI動能（含公司債＋CDS）/經濟指標/財經行事曆/自訂多空評分指標（卡片左側為各區塊啟用日期；台指期多空指標已於 2026-11-02 移除）</td></tr>
-      <tr><td class="text-muted">每日活動推播</td><td><b>{events_hour:02d}:00 台北時間</b> — ICT/AI 活動（2026-06-25 啟用，未來90天）；過濾關鍵字：{", ".join(ICT_EVENT_KEYWORDS)}（詳見下方「過濾關鍵字」專區）</td></tr>
+      <tr><td class="text-muted">每日活動推播</td><td><b>{events_hour:02d}:00 台北時間</b> — ICT/AI 活動（2026-06-25 啟用，未來 {ICT_EVENT_MAX_AGE_DAYS} 天、連續推播 {ICT_EVENT_DEDUP_DAYS} 天後去重）；過濾關鍵字：{", ".join(ICT_EVENT_KEYWORDS)}（詳見下方「過濾關鍵字」專區）</td></tr>
       <tr><td class="text-muted">每日商品追蹤</td><td><b>16:00 台北時間</b> — 雅虎拍賣商品監控（{len(product_keywords)} 關鍵字：{", ".join(product_keywords)}；價格 ${product_min:,}~${product_max:,}，排除「NG」，刊登 {product_listing_days} 天內，上限 {product_max_items} 筆）<br>　① 固定賣場 3 家：{" / ".join(product_shops)}<br>　② 雙北地區同類店家：{"・".join(product_locations)}「店鋪型 3C 賣家」（與點子3C同類），條件與固定賣場完全相同，自動納入新店家</td></tr>
       <tr><td class="text-muted">每半小時股市監控</td><td>美股跌幅&gt;3%個股+ETF；台股監控清單（7 檔個股+7 檔 ETF）MIS 即時成交量排行＋跌幅排行，附台指期漲跌與 09:30-11:30 小台損益試算（09:00 進場：多單 5 口停損 20 點／空單 2 口停損 50 點，單向最大虧損 5,000 元）</td></tr>
       <tr><td class="text-muted">每日自動備份</td><td><b>09:00 台北時間</b> — 推送 logs 到 GitHub（render_scheduler.py）</td></tr>
@@ -1071,8 +1075,8 @@ def tasks_view():
   <div class="d-flex align-items-start gap-3">
     <span class="block-date">📅 2026-06-25</span>
     <div class="flex-grow-1">
-      <div class="fw-bold mb-1">ICT/AI 活動資訊（美/中/台，未來 90 天）<span class="badge bg-info text-dark ms-2">每日 {events_hour:02d}:00 獨立推播</span></div>
-      <div class="mb-2"><span class="source-tag">4 個活動平台</span> <span class="filter-tag">5 組關鍵字：{", ".join(ICT_EVENT_KEYWORDS)}</span> <span class="filter-tag">未來 90 天</span> <span class="filter-tag">14 天連續推送後去重</span></div>
+      <div class="fw-bold mb-1">ICT/AI 活動資訊（美/中/台，未來 {ICT_EVENT_MAX_AGE_DAYS} 天）<span class="badge bg-info text-dark ms-2">每日 {events_hour:02d}:00 獨立推播</span></div>
+      <div class="mb-2"><span class="source-tag">4 個活動平台</span> <span class="filter-tag">{len(ICT_EVENT_KEYWORDS)} 組關鍵字：{", ".join(ICT_EVENT_KEYWORDS)}</span> <span class="filter-tag">未來 {ICT_EVENT_MAX_AGE_DAYS} 天</span> <span class="filter-tag">{ICT_EVENT_DEDUP_DAYS} 天連續推送後去重</span></div>
       <div><small class="text-muted">來源：</small> {" &bull; ".join(ict_sources)}</div>
       <div><small class="text-muted">過濾關鍵字：</small> {", ".join(ICT_EVENT_KEYWORDS)}（ACCUPASS 與活動行共用，標題須命中任一；完整條件見下方「過濾關鍵字」專區）</div>
     </div>
@@ -1234,13 +1238,13 @@ def tasks_view():
     <span class="block-date">🕑 {events_hour:02d}:00</span>
     <div class="flex-grow-1">
       <div class="fw-bold mb-1">活動推播（ICT/AI 活動資訊）</div>
-      <div class="mb-2"><span class="source-tag">4 個活動平台</span> <span class="filter-tag">{len(ICT_EVENT_KEYWORDS)} 組活動關鍵字</span> <span class="filter-tag">標題須命中任一</span> <span class="filter-tag">未來 90 天</span> <span class="filter-tag">14 天連續推播去重</span></div>
+      <div class="mb-2"><span class="source-tag">4 個活動平台</span> <span class="filter-tag">{len(ICT_EVENT_KEYWORDS)} 組活動關鍵字</span> <span class="filter-tag">標題須命中任一</span> <span class="filter-tag">未來 {ICT_EVENT_MAX_AGE_DAYS} 天</span> <span class="filter-tag">{ICT_EVENT_DEDUP_DAYS} 天連續推播去重</span></div>
       <div><small class="text-muted">活動搜尋／標題關鍵字（{len(ICT_EVENT_KEYWORDS)} 組）：</small> <code>{"</code> <code>".join(ICT_EVENT_KEYWORDS)}</code></div>
-      <div class="mt-1"><small class="text-muted">ACCUPASS 活動通：</small> 逐字搜尋 <code>https://www.accupass.com/search?q=關鍵字</code>，標題須包含任一關鍵字；地點須命中台灣縣市或「線上活動」；僅未來 90 天</div>
-      <div><small class="text-muted">活動行 Huodongxing：</small> 以 <code>/search?qs=關鍵字&amp;list=list&amp;st=1,4</code> 由伺服器端篩選，並保留標題關鍵字安全網；僅未來 90 天</div>
-      <div><small class="text-muted">DIGITIMES EventPlus：</small> <b>無關鍵字過濾</b>（抓取頁面全部活動），僅限未來 90 天</div>
+      <div class="mt-1"><small class="text-muted">ACCUPASS 活動通：</small> 逐字搜尋 <code>https://www.accupass.com/search?q=關鍵字</code>，標題須包含任一關鍵字；地點須命中台灣縣市或「線上活動」；僅未來 {ICT_EVENT_MAX_AGE_DAYS} 天</div>
+      <div><small class="text-muted">活動行 Huodongxing：</small> 以 <code>/search?qs=關鍵字&amp;list=list&amp;st=1,4</code> 由伺服器端篩選，並保留標題關鍵字安全網；僅未來 {ICT_EVENT_MAX_AGE_DAYS} 天</div>
+      <div><small class="text-muted">DIGITIMES EventPlus：</small> <b>無關鍵字過濾</b>（抓取頁面全部活動），僅限未來 {ICT_EVENT_MAX_AGE_DAYS} 天</div>
       <div><small class="text-muted">Allevents.in：</small> <b>無標題關鍵字</b>，改以網址分類 <code>{ALLEVENTS_URL}</code>（台北攝影活動）限定，且僅週一至週五</div>
-      <div class="mt-1"><small class="text-muted">共同條件：</small> 未來 90 天・同一活動連續推播 14 天後不再納入・最多 30 筆（依活動日期由近到遠）・12 小時快取</div>
+      <div class="mt-1"><small class="text-muted">共同條件：</small> 未來 {ICT_EVENT_MAX_AGE_DAYS} 天・同一活動連續推播 {ICT_EVENT_DEDUP_DAYS} 天後不再納入・最多 {ICT_EVENT_MAX_ITEMS} 筆（依活動日期由近到遠）・12 小時快取</div>
     </div>
   </div>
 </div>

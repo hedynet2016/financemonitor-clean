@@ -147,10 +147,15 @@ _WEEKDAY_ZH = ['一', '二', '三', '四', '五', '六', '日']
 SEMIANALYSIS_FEED_URL = 'https://semianalysis.substack.com/feed'
 SEMIANALYSIS_MAX_AGE_DAYS = 7      # 僅收錄近 7 天免費文章
 
-# ── [2026-12-22] ICT/AI 活動推播（每日 14:00）過濾關鍵字 ──────────────
+# ── [2026-12-22] ICT/AI 活動推播（每日 14:00）過濾關鍵字與共同條件 ────
 # ACCUPASS 活動通與活動行 Huodongxing 共用：搜尋詞＋標題必須命中任一。
 # 提為模組常數，讓 /tasks 直接讀取實際值，避免說明與程式碼不同步。
-ICT_EVENT_KEYWORDS = ['AI', 'Openclaw', 'Hermes', 'Gemini', 'Claude']
+# [2026-12-22 二次] 新增 n8n / Muse / Chatgpt；天數條件 90→30、14→7。
+ICT_EVENT_KEYWORDS = ['AI', 'Openclaw', 'Hermes', 'Gemini', 'Claude',
+                      'n8n', 'Muse', 'Chatgpt']
+ICT_EVENT_MAX_AGE_DAYS = 30     # 僅保留未來 30 天內的活動（原 90 天）
+ICT_EVENT_DEDUP_DAYS = 7       # 同一活動連續推播 7 天後不再納入（原 14 天）
+ICT_EVENT_MAX_ITEMS = 30       # 推播／快取最多 30 筆
 # Allevents.in 不以關鍵字過濾標題，改由網址分類限定（台北攝影活動）
 ALLEVENTS_URL = 'https://allevents.in/taipei/photography'
 
@@ -4354,7 +4359,7 @@ class NewsMonitor:
             logger.warning(f"sentiment index format failed: {e}")
             return ""
 
-    # ■ [2026-06-25] ICT/AI 活動  ICT/AI 活動資訊(美/中/台,未來三個月)
+    # ■ [2026-06-25] ICT/AI 活動  ICT/AI 活動資訊(美/中/台,未來 30 天)
     # ════════════════════════════════════════════════════════════════
     def _scrape_accupass_events(self, keywords: List[str] = None) -> List[Dict]:
         """
@@ -4362,7 +4367,7 @@ class NewsMonitor:
         針對指定關鍵字搜尋並解析事件標題、日期、地點、連結。
 
         Args:
-            keywords: 搜尋關鍵字列表,預設 ['AI', 'Openclaw', 'Hermes', 'Gemini', 'Claude']
+            keywords: 搜尋關鍵字列表,預設 ICT_EVENT_KEYWORDS（8 組）
 
         Returns:
             與 fetch_ict_ai_events() 相同格式的活動列表
@@ -4427,9 +4432,9 @@ class NewsMonitor:
                         except Exception:
                             pass
 
-                    # 時間過濾: 僅保留未來 90 天內的活動,過期不列入
+                    # 時間過濾: 僅保留未來 ICT_EVENT_MAX_AGE_DAYS 天內的活動,過期不列入
                     if event_date:
-                        if event_date < datetime.now() or event_date > datetime.now() + timedelta(days=90):
+                        if event_date < datetime.now() or event_date > datetime.now() + timedelta(days=ICT_EVENT_MAX_AGE_DAYS):
                             continue
                     else:
                         # 無日期的事件跳過
@@ -4556,9 +4561,9 @@ class NewsMonitor:
                 except Exception:
                     pass
 
-                # 時間過濾：僅保留未來 90 天內的活動,過期不列入
+                # 時間過濾：僅保留未來 ICT_EVENT_MAX_AGE_DAYS 天內的活動,過期不列入
                 if event_date:
-                    if event_date < datetime.now() or event_date > datetime.now() + timedelta(days=90):
+                    if event_date < datetime.now() or event_date > datetime.now() + timedelta(days=ICT_EVENT_MAX_AGE_DAYS):
                         continue
                 else:
                     continue
@@ -4603,7 +4608,7 @@ class NewsMonitor:
         從活動行 (huodongxing.com) 搜尋並解析活動。
         使用搜尋端點 /search?qs={kw}&list=list&st=1,4 進行關鍵字過濾,
         直接取得伺服器端篩選後的結果（非 SSR 全量列表）。
-        僅保留未來 90 天內即將到來的活動（14 天連續推播去重在 fetch_ict_ai_events 中統一處理）。
+        僅保留未來 30 天內即將到來的活動（7 天連續推播去重在 fetch_ict_ai_events 中統一處理）。
 
         /search 頁面 HTML 結構 (search-tab-content-item-mesh):
           <a href="/event/{ID}?...">
@@ -4618,7 +4623,7 @@ class NewsMonitor:
           </div>
 
         Args:
-            keywords: 搜尋關鍵字列表,預設 ['AI', 'Openclaw', 'Hermes', 'Gemini', 'Claude']
+            keywords: 搜尋關鍵字列表,預設 ICT_EVENT_KEYWORDS（8 組）
 
         Returns:
             與 fetch_ict_ai_events() 相同格式的活動列表
@@ -4646,7 +4651,7 @@ class NewsMonitor:
         results = []
         seen_ids: set = set()
         now = datetime.now()
-        cutoff = now + timedelta(days=90)
+        cutoff = now + timedelta(days=ICT_EVENT_MAX_AGE_DAYS)
 
         def _parse_hdx_date(time_str: str) -> Optional[datetime]:
             """解析活動行日期格式,失敗回傳 None.
@@ -4831,7 +4836,7 @@ class NewsMonitor:
                     if not event_date:
                         continue
 
-                    # 90 天過濾: 用 .date() 比較,避免把「今天活動」濾掉
+                    # 30 天過濾: 用 .date() 比較,避免把「今天活動」濾掉
                     if event_date.date() < now.date() or event_date > cutoff:
                         continue
 
@@ -5016,10 +5021,10 @@ class NewsMonitor:
     def fetch_ict_ai_events(self) -> List[Dict]:
         """
         從四個活動平台爬蟲抓取 ICT/AI 活動資訊(會議/展覽/論壇/線上研討會),
-        涵蓋: 美國矽谷、中國內地、台灣地區,未來三個月內。
-        來源: ACCUPASS 活動通(關鍵字: AI/Openclaw/Hermes/Gemini/Claude),
+        涵蓋: 美國矽谷、中國內地、台灣地區,未來 30 天內。
+        來源: ACCUPASS 活動通(關鍵字: 8 組,見 ICT_EVENT_KEYWORDS),
                DIGITIMES EventPlus(https://www.digitimes.com.tw/eventplus/),
-               活動行 Huodongxing(關鍵字: AI/Openclaw/Hermes/Gemini/Claude),
+               活動行 Huodongxing(關鍵字: 8 組,見 ICT_EVENT_KEYWORDS),
                Allevents.in(搜尋 Taipei 地點 → 標題過濾「拍」「棚」任一；僅週一至週五)
         ```
         {
@@ -5041,7 +5046,6 @@ class NewsMonitor:
         from datetime import timedelta
 
         now = datetime.now()
-        three_months_later = now + timedelta(days=90)
 
         # 確保 _events_sent 和 _event_push_days 始終存在
         if not hasattr(self, '_events_sent'):
@@ -5141,28 +5145,29 @@ class NewsMonitor:
             except Exception:
                 pass
 
-        # ── 14 天連續推播去重 ──────────────────────────────────────────
-        # 同一活動若已連續推播 14 天,第 15 天起不再列入顯示內容
+        # ── [2026-12-22] 連續推播去重（7 天；原 14 天）────────────────
+        # 同一活動若已連續推播 ICT_EVENT_DEDUP_DAYS 天,隔日起不再列入顯示內容
         today_str = now.strftime('%Y-%m-%d')
-        cutoff_14d_ago = (now - timedelta(days=14)).strftime('%Y-%m-%d')
-        # 清理超過 14 天的舊記錄
+        cutoff_dedup = (now - timedelta(days=ICT_EVENT_DEDUP_DAYS)).strftime('%Y-%m-%d')
+        # 清理超過去重天數的舊記錄
         for k in list(self._event_push_days.keys()):
             self._event_push_days[k] = {
-                d for d in self._event_push_days[k] if d >= cutoff_14d_ago
+                d for d in self._event_push_days[k] if d >= cutoff_dedup
             }
             if not self._event_push_days[k]:
                 del self._event_push_days[k]
-        # 過濾：已推播 >= 14 天的活動跳過
+        # 過濾：已推播 >= ICT_EVENT_DEDUP_DAYS 天的活動跳過
         filtered = []
         skipped_push = 0
         for item in results:
             key = item.get('key', '')
-            if key and key in self._event_push_days and len(self._event_push_days[key]) >= 14:
+            if key and key in self._event_push_days and len(self._event_push_days[key]) >= ICT_EVENT_DEDUP_DAYS:
                 skipped_push += 1
                 continue
             filtered.append(item)
         if skipped_push > 0:
-            logger.info(f"  [Events] Skipped {skipped_push} events (pushed >= 14 days)")
+            logger.info(f"  [Events] Skipped {skipped_push} events "
+                        f"(pushed >= {ICT_EVENT_DEDUP_DAYS} days)")
         results = filtered
         # 標記今天已推播的活動
         for item in results:
@@ -5174,17 +5179,17 @@ class NewsMonitor:
         results.sort(key=lambda x: x['event_date'] or x['published'])
 
         # 寫入快取
-        self._events_cache = results[:30]
+        self._events_cache = results[:ICT_EVENT_MAX_ITEMS]
         self._events_cache_time = now
 
         logger.info(f"  [Events] Total collected: {len(results)} ICT/AI events")
-        return results[:30]
+        return results[:ICT_EVENT_MAX_ITEMS]
 
     def _format_ict_ai_events_section(self, events: List[Dict]) -> str:
         """格式化 ICT/AI 活動資訊區塊"""
         now = datetime.now()
         section  = f"\n{'='*40}\n"
-        section += "🗓️ <b>ICT/AI 活動資訊</b>(未來三個月)\n"
+        section += f"🗓️ <b>ICT/AI 活動資訊</b>(未來 {ICT_EVENT_MAX_AGE_DAYS} 天)\n"
         section += "(美國矽谷 ／ 中國內地 ／ 台灣地區 ｜ 線上+線下)\n"
         section += f"{'='*40}\n\n"
 
@@ -5433,7 +5438,7 @@ class NewsMonitor:
         if (economic_indicators is not None or economic_news) and send_main:
             message += self._format_economic_section(economic_indicators, economic_news=economic_news)
 
-        # ―― [2026-06-25] ICT/AI 活動:ICT/AI 活動資訊(美/中/台,未來三個月) ――――――
+        # ―― [2026-06-25] ICT/AI 活動:ICT/AI 活動資訊(美/中/台,未來 30 天) ――――――
         if ict_ai_events is not None and send_main:
             message += self._format_ict_ai_events_section(ict_ai_events)
         
@@ -5696,7 +5701,7 @@ class NewsMonitor:
         logger.info("Starting events-only monitor check (block 11)...")
         logger.info("="*50)
 
-        # ── [2026-06-25] ICT/AI 活動:ICT/AI 活動資訊(美/中/台,未來三個月) ─────
+        # ── [2026-06-25] ICT/AI 活動:ICT/AI 活動資訊(美/中/台,未來 30 天) ─────
         ict_ai_events = []
         try:
             logger.info("Fetching ICT/AI events (US/China/Taiwan, next 3 months)...")

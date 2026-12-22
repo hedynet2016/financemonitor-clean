@@ -5,10 +5,10 @@
 監控範圍（兩部分合併推播）：
   1. 三個固定賣場：樺仔二手電腦 / 點子3C 板橋店 / US3C
   2. 雙北地區（台北市・新北市）「與點子3C同類」的 3C 店鋪型賣家
-     ─ 以相同 9 大關鍵字搜尋雅虎拍賣全站，篩選條件與固定賣場完全相同
+     ─ 以相同 12 組關鍵字搜尋雅虎拍賣全站，篩選條件與固定賣場完全相同
 
 共同過濾條件：
-  - 價格 $2000 ~ $15000 元
+  - 價格 $10000 ~ $15000 元（2026-12-22 起）
   - 排除標題含「NG」商品
   - 刊登超過 7 天的商品自動排除
   - 同一商品 7 天內不重複推播
@@ -44,18 +44,19 @@ SHOPS = [
     {"name": "US3C",          "booth_id": "Y9753752632"},
 ]
 
+# [2026-12-22] 新增「螢幕 / Dell / display」（9 → 12 組）
 KEYWORDS = ["NUC", "Airpod", "Apple Watch", "MacBook", "iMac",
-            "Acer", "MSI", "Lenovo", "Surface"]
+            "Acer", "MSI", "Lenovo", "Surface", "螢幕", "Dell", "display"]
 
 MAX_PRICE = 15000
-MIN_PRICE = 2000
+MIN_PRICE = 10000          # [2026-12-22] 2000 → 10000
 DEDUP_DAYS = 7          # 同一商品 7 天內不重複推播
 MAX_LISTING_DAYS = 7    # 刊登超過 7 天的商品自動排除
 MAX_PUSH_ITEMS = 30     # 推播筆數上限（固定賣場 + 雙北同類店家）
 STATE_FILE = "yahoo_state.json"
 
 # ── 雙北地區「與點子3C同類」店家搜尋設定 ──────────────────────────────
-# 以 9 大關鍵字搜尋雅虎拍賣全站，再依下列條件篩出雙北 3C 店鋪
+# 以 12 組關鍵字搜尋雅虎拍賣全站，再依下列條件篩出雙北 3C 店鋪
 AREA_SEARCH_URL = "https://tw.bid.yahoo.com/search/auction/product"
 AREA_LOCATIONS = {"台北市", "新北市"}
 # 雅虎拍賣 3C 相關大分類（ec_cat0）：只有這些分類才算「同類店家」
@@ -440,7 +441,7 @@ class ProductMonitor:
             all_products.extend(shop_products)
 
         # ── 雙北地區同類店家（與點子3C同類的 3C 店鋪）───────────────
-        # 以相同 9 大關鍵字搜尋全站，篩出雙北店鋪型 3C 賣家。
+        # 以相同 12 組關鍵字搜尋全站，篩出雙北店鋪型 3C 賣家。
         # 搜尋結果已含刊登日期，無需逐筆抓商品頁。
         area_products = []
         seen_ids = set()
