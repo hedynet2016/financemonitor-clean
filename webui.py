@@ -952,7 +952,7 @@ def tasks_view():
         product_keywords = ["NUC", "Airpod", "Apple Watch", "MacBook", "iMac",
                             "Acer", "MSI", "Lenovo", "Surface", "螢幕", "Dell", "display"]
         product_shops = ["樺仔二手電腦", "點子3C", "US3C"]
-        product_min, product_max = 10000, 15000
+        product_min, product_max = 3000, 15000
         product_listing_days = product_dedup_days = 7
         product_max_items = 30
         product_locations = ["台北市", "新北市"]
