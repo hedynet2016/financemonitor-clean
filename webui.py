@@ -925,7 +925,34 @@ def tasks_view():
     mag7 = ["AAPL (Apple)", "MSFT (Microsoft)", "NVDA (NVIDIA)", "GOOGL (Alphabet)", "AMZN (Amazon)", "META (Meta)", "TSLA (Tesla)", "SPCX (SpaceX)", "ANT (Anthropic)"]
     vip_categories = ["川普家族（含川普本人）", "裴洛西夫婦", "國會交易（MTG/Khanna/Gottheimer/Tuberville/Green/Hagerty）", "科技名人（Musk/Gates/Thiel/Bezos/Zuckerberg/Cook/Huang）", "政商名人（Dimon/Fink/Ackman/Druckenmiller/Bloomberg）", "投資大師（Buffett/Munger/Burry/Wood/Dalio/Soros）"]
     bls_indicators = ["CPI (CUUR0000SA0)", "Core CPI (CUUR0000SA0L1E)", "PPI (WPSFD4)", "Unemployment (LNS14000000)", "Non-Farm Payrolls (CES0000000001)"]
-    ict_sources = ["TechCrunch", "VentureBeat", "The Verge", "Wired", "MIT Tech Review", "Ars Technica", "AnandTech", "CNET", "Tom\u2019s Hardware", "Hacker News", "ACCUPASS (5 keywords)", "EventPlus (all)", "Huodongxing (5 keywords)", "Allevents.in (weekdays)"]
+    ict_sources = ["ACCUPASS 活動通（5 關鍵字）", "DIGITIMES EventPlus（全部活動）", "活動行 Huodongxing（5 關鍵字）", "Allevents.in（台北攝影分類）"]
+
+    # [2026-12-22] 直接讀取兩個 14:00／16:00 推播的實際過濾常數，
+    # 讓 /tasks 揭示的關鍵字永遠與程式碼一致（import 失敗時才用靜態備援）。
+    try:
+        from news_monitor import ICT_EVENT_KEYWORDS, ALLEVENTS_URL
+    except Exception:
+        ICT_EVENT_KEYWORDS = ["AI", "Openclaw", "Hermes", "Gemini", "Claude"]
+        ALLEVENTS_URL = "https://allevents.in/taipei/photography"
+    try:
+        import product_monitor as _pm
+        product_keywords = list(_pm.KEYWORDS)
+        product_shops = [s["name"] for s in _pm.SHOPS]
+        product_min, product_max = _pm.MIN_PRICE, _pm.MAX_PRICE
+        product_listing_days = _pm.MAX_LISTING_DAYS
+        product_dedup_days = _pm.DEDUP_DAYS
+        product_max_items = _pm.MAX_PUSH_ITEMS
+        product_locations = sorted(_pm.AREA_LOCATIONS)
+        product_cats = sorted(_pm.C3_CAT0_IDS)
+    except Exception:
+        product_keywords = ["NUC", "Airpod", "Apple Watch", "MacBook", "iMac",
+                            "Acer", "MSI", "Lenovo", "Surface"]
+        product_shops = ["樺仔二手電腦", "點子3C", "US3C"]
+        product_min, product_max = 2000, 15000
+        product_listing_days = product_dedup_days = 7
+        product_max_items = 30
+        product_locations = ["台北市", "新北市"]
+        product_cats = ["23336", "2092042954", "2092077887", "2092101502", "2092107360"]
 
     body = f"""\
 <h4 class="mb-3"><i class="bi bi-list-check me-2"></i>推播任務總覽</h4>
@@ -936,8 +963,8 @@ def tasks_view():
     <table class="table table-dark table-borderless mb-0">
       <tr><td class="text-muted" style="width:200px">每日早鳥推播</td><td><b>{morning_hour:02d}:00 台北時間</b> — 熱門財經新聞／美股財報公布／投資熱門話題／費半表現（SOX 指數＋成分股漲跌幅前五名，2026-11-06 啟用）</td></tr>
       <tr><td class="text-muted">每日主推播</td><td><b>{news_hour:02d}:00 台北時間</b> — VIP交易/IPO/AI動能（含公司債＋CDS）/經濟指標/財經行事曆/自訂多空評分指標（卡片左側為各區塊啟用日期；台指期多空指標已於 2026-11-02 移除）</td></tr>
-      <tr><td class="text-muted">每日活動推播</td><td><b>{events_hour:02d}:00 台北時間</b> — ICT/AI 活動（2026-06-25 啟用，未來90天）</td></tr>
-      <tr><td class="text-muted">每日商品追蹤</td><td><b>16:00 台北時間</b> — 雅虎拍賣商品監控（9 關鍵字，價格 $2,000~$15,000，排除NG，刊登 7 天內，上限 30 筆）<br>　① 固定賣場 3 家：樺仔二手電腦 / 點子3C 板橋店 / US3C<br>　② 雙北地區同類店家：台北市・新北市「店鋪型 3C 賣家」（與點子3C同類），條件與固定賣場完全相同，自動納入新店家</td></tr>
+      <tr><td class="text-muted">每日活動推播</td><td><b>{events_hour:02d}:00 台北時間</b> — ICT/AI 活動（2026-06-25 啟用，未來90天）；過濾關鍵字：{", ".join(ICT_EVENT_KEYWORDS)}（詳見下方「過濾關鍵字」專區）</td></tr>
+      <tr><td class="text-muted">每日商品追蹤</td><td><b>16:00 台北時間</b> — 雅虎拍賣商品監控（{len(product_keywords)} 關鍵字：{", ".join(product_keywords)}；價格 ${product_min:,}~${product_max:,}，排除「NG」，刊登 {product_listing_days} 天內，上限 {product_max_items} 筆）<br>　① 固定賣場 3 家：{" / ".join(product_shops)}<br>　② 雙北地區同類店家：{"・".join(product_locations)}「店鋪型 3C 賣家」（與點子3C同類），條件與固定賣場完全相同，自動納入新店家</td></tr>
       <tr><td class="text-muted">每半小時股市監控</td><td>美股跌幅&gt;3%個股+ETF；台股監控清單（7 檔個股+7 檔 ETF）MIS 即時成交量排行＋跌幅排行，附台指期漲跌與 09:30-11:30 小台損益試算（09:00 進場：多單 5 口停損 20 點／空單 2 口停損 50 點，單向最大虧損 5,000 元）</td></tr>
       <tr><td class="text-muted">每日自動備份</td><td><b>09:00 台北時間</b> — 推送 logs 到 GitHub（render_scheduler.py）</td></tr>
     </table>
@@ -1044,9 +1071,10 @@ def tasks_view():
   <div class="d-flex align-items-start gap-3">
     <span class="block-date">📅 2026-06-25</span>
     <div class="flex-grow-1">
-      <div class="fw-bold mb-1">ICT/AI 活動資訊（美/中/台，未來 90 天）</div>
-      <div class="mb-2"><span class="source-tag">14 來源</span> <span class="filter-tag">未來 90 天</span> <span class="filter-tag">14 天連續推送後去重</span></div>
+      <div class="fw-bold mb-1">ICT/AI 活動資訊（美/中/台，未來 90 天）<span class="badge bg-info text-dark ms-2">每日 {events_hour:02d}:00 獨立推播</span></div>
+      <div class="mb-2"><span class="source-tag">4 個活動平台</span> <span class="filter-tag">5 組關鍵字：{", ".join(ICT_EVENT_KEYWORDS)}</span> <span class="filter-tag">未來 90 天</span> <span class="filter-tag">14 天連續推送後去重</span></div>
       <div><small class="text-muted">來源：</small> {" &bull; ".join(ict_sources)}</div>
+      <div><small class="text-muted">過濾關鍵字：</small> {", ".join(ICT_EVENT_KEYWORDS)}（ACCUPASS 與活動行共用，標題須命中任一；完整條件見下方「過濾關鍵字」專區）</div>
     </div>
   </div>
 </div>
@@ -1194,6 +1222,40 @@ def tasks_view():
         <small class="text-muted ms-2">{us_mkt.get('start_hour',9):02d}:{us_mkt.get('start_minute',30):02d} - {us_mkt.get('end_hour',16):02d}:{us_mkt.get('end_minute',0):02d} (US/Eastern)</small>
         <small class="text-muted ms-2">週一至週五</small>
       </div>
+    </div>
+  </div>
+</div>
+
+<h5 class="mb-3 mt-4" id="filter-keywords"><i class="bi bi-funnel me-2"></i>每日 {events_hour:02d}:00 活動推播 / 16:00 商品追蹤｜過濾關鍵字</h5>
+<div class="mb-3"><small class="text-muted">以下關鍵字直接讀自程式碼常數（<code>news_monitor.ICT_EVENT_KEYWORDS</code>／<code>product_monitor.KEYWORDS</code>），與實際推播條件同步。</small></div>
+
+<div class="block-card">
+  <div class="d-flex align-items-start gap-3">
+    <span class="block-date">🕑 {events_hour:02d}:00</span>
+    <div class="flex-grow-1">
+      <div class="fw-bold mb-1">活動推播（ICT/AI 活動資訊）</div>
+      <div class="mb-2"><span class="source-tag">4 個活動平台</span> <span class="filter-tag">{len(ICT_EVENT_KEYWORDS)} 組活動關鍵字</span> <span class="filter-tag">標題須命中任一</span> <span class="filter-tag">未來 90 天</span> <span class="filter-tag">14 天連續推播去重</span></div>
+      <div><small class="text-muted">活動搜尋／標題關鍵字（{len(ICT_EVENT_KEYWORDS)} 組）：</small> <code>{"</code> <code>".join(ICT_EVENT_KEYWORDS)}</code></div>
+      <div class="mt-1"><small class="text-muted">ACCUPASS 活動通：</small> 逐字搜尋 <code>https://www.accupass.com/search?q=關鍵字</code>，標題須包含任一關鍵字；地點須命中台灣縣市或「線上活動」；僅未來 90 天</div>
+      <div><small class="text-muted">活動行 Huodongxing：</small> 以 <code>/search?qs=關鍵字&amp;list=list&amp;st=1,4</code> 由伺服器端篩選，並保留標題關鍵字安全網；僅未來 90 天</div>
+      <div><small class="text-muted">DIGITIMES EventPlus：</small> <b>無關鍵字過濾</b>（抓取頁面全部活動），僅限未來 90 天</div>
+      <div><small class="text-muted">Allevents.in：</small> <b>無標題關鍵字</b>，改以網址分類 <code>{ALLEVENTS_URL}</code>（台北攝影活動）限定，且僅週一至週五</div>
+      <div class="mt-1"><small class="text-muted">共同條件：</small> 未來 90 天・同一活動連續推播 14 天後不再納入・最多 30 筆（依活動日期由近到遠）・12 小時快取</div>
+    </div>
+  </div>
+</div>
+
+<div class="block-card">
+  <div class="d-flex align-items-start gap-3">
+    <span class="block-date">🕓 16:00</span>
+    <div class="flex-grow-1">
+      <div class="fw-bold mb-1">商品追蹤（雅虎拍賣）</div>
+      <div class="mb-2"><span class="source-tag">雅虎拍賣 GraphQL／搜尋頁</span> <span class="filter-tag">{len(product_keywords)} 組搜尋關鍵字</span> <span class="filter-tag">排除「NG」</span> <span class="filter-tag">${product_min:,} ~ ${product_max:,}</span> <span class="filter-tag">刊登 {product_listing_days} 天內</span> <span class="filter-tag">上限 {product_max_items} 筆</span></div>
+      <div><small class="text-muted">搜尋關鍵字（{len(product_keywords)} 組）：</small> <code>{"</code> <code>".join(product_keywords)}</code></div>
+      <div><small class="text-muted">排除關鍵字：</small> <code>NG</code>（標題含 NG 即排除）</div>
+      <div class="mt-1"><small class="text-muted">共同條件：</small> 價格 ${product_min:,} ~ ${product_max:,} 元・刊登 {product_listing_days} 天內・同一商品 {product_dedup_days} 天內不重複推播・推播上限 {product_max_items} 筆（依刊登日期新→舊）</div>
+      <div><small class="text-muted">① 固定賣場 {" / ".join(product_shops)}：</small> 以 {len(product_keywords)} 組關鍵字逐一搜尋 GraphQL 賣場商品，套用上述共同條件</div>
+      <div><small class="text-muted">② 雙北同類店家：</small> 以相同 {len(product_keywords)} 組關鍵字搜尋全站（<code>p=關鍵字&amp;sort=new</code>），另須通過：地區 {", ".join(product_locations)}・店鋪型賣家（<code>ec_is_store_item=True</code>）・3C 大分類 <code>{" / ".join(product_cats)}</code>・排除既有固定賣場</div>
     </div>
   </div>
 </div>

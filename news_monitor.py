@@ -147,6 +147,13 @@ _WEEKDAY_ZH = ['一', '二', '三', '四', '五', '六', '日']
 SEMIANALYSIS_FEED_URL = 'https://semianalysis.substack.com/feed'
 SEMIANALYSIS_MAX_AGE_DAYS = 7      # 僅收錄近 7 天免費文章
 
+# ── [2026-12-22] ICT/AI 活動推播（每日 14:00）過濾關鍵字 ──────────────
+# ACCUPASS 活動通與活動行 Huodongxing 共用：搜尋詞＋標題必須命中任一。
+# 提為模組常數，讓 /tasks 直接讀取實際值，避免說明與程式碼不同步。
+ICT_EVENT_KEYWORDS = ['AI', 'Openclaw', 'Hermes', 'Gemini', 'Claude']
+# Allevents.in 不以關鍵字過濾標題，改由網址分類限定（台北攝影活動）
+ALLEVENTS_URL = 'https://allevents.in/taipei/photography'
+
 
 class NewsMonitor:
     """新闻监控类"""
@@ -4365,7 +4372,7 @@ class NewsMonitor:
         from datetime import timedelta
 
         if keywords is None:
-            keywords = ['AI', 'Openclaw', 'Hermes', 'Gemini', 'Claude']
+            keywords = ICT_EVENT_KEYWORDS
 
         headers = {'User-Agent': 'Mozilla/5.0 (compatible; WorkBuddyMonitor/1.0)'}
         results = []
@@ -4624,7 +4631,7 @@ class NewsMonitor:
         from datetime import timedelta
 
         if keywords is None:
-            keywords = ['AI', 'Openclaw', 'Hermes', 'Gemini', 'Claude']
+            keywords = ICT_EVENT_KEYWORDS
 
         # 使用手機 UA 繞過 WAF；若需綁定特定網路接口(BSSID/IP)可在 session.proxies 或
         # 自定義 HTTPAdapter(source_address=...) 中指定。
@@ -4905,7 +4912,7 @@ class NewsMonitor:
         seen_keys: set = set()
 
         try:
-            url = 'https://allevents.in/taipei/photography'
+            url = ALLEVENTS_URL
             resp = requests.get(url, headers=headers, timeout=15)
             if resp.status_code != 200:
                 logger.debug(f'  [Allevents] Taipei: HTTP {resp.status_code}')
