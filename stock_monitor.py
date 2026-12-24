@@ -61,8 +61,17 @@ TAIFEX_QUOTE_URL = "https://mis.taifex.com.tw/futures/api/getQuoteList"
 TAIFEX_HOME_URL = "https://mis.taifex.com.tw/futures/"  # [2026-12-18] cookie 預熱，降低排程子程式被擋
 TAIFEX_RETRY = 3                              # [2026-12-18] 每個商品最多嘗試次數
 TAIFEX_RETRY_WAIT = (1, 3)                    # 第 2/3 次前等待秒數
+# [2026-12-24] 實測 12/15、12/17、12/18、12/24 上午整段排程子程式取不到報價，
+# 但同容器 Web 診斷（不同 process／新 session）可一次成功；改為整輪重建 session 重試。
+TAIFEX_ROUND_RETRY = 2                        # 整輪重試次數（每輪一個全新 session）
+TAIFEX_ROUND_WAIT = (2, 5)                    # 第 2 輪前等待秒數
 TAIFEX_QUOTE_CACHE_FILE = "taiex_quote_cache.json"  # 當日最後成功報價（Render 重啟前有效）
-TAIFEX_CACHE_MAX_MINUTES = 180               # 快取最長可沿用分鐘數
+TAIFEX_CACHE_MAX_MINUTES = 240               # [2026-12-24] 180 → 240，涵蓋 09:00~13:00 補比對窗口
+# 最終備援：Yahoo 加權指數（不同主機、不需 cookie），只提供「方向」供命中比對，
+# 絕不寫入期貨快取或 09:00 進場基準，且推播須明確標示為替代來源。
+YAHOO_TWII_CHART_URL = ("https://query1.finance.yahoo.com/v8/finance/chart/"
+                        "%5ETWII?interval=1d&range=5d")
+TAIFEX_PROXY_SOURCE = "Yahoo ^TWII 加權指數（替代）"
 FUT_CIDS = ["TXF", "MXF", "TMF"]            # 大台／小台／微台
 FUT_CONTRACT_SIZE = {"TXF": 200, "MXF": 50, "TMF": 10}  # 每點新台幣（期交所規格）
 # [2026-10-22] 使用者指定模擬單規格：一律小台（每點 50 元）
@@ -82,6 +91,8 @@ FUT_ENTRY_MINUTES = 9 * 60
 FUT_PNL_BLOCKS = range(19, 24)
 # [2026-10-16] 08:00 自訂多空評分指標的命中比對時點：11:30（block 23）
 FUT_HIT_BLOCK = 23
+# [2026-12-24] 11:30 取不到報價時的補比對窗口（台股交易至 13:30，最後排程為 13:00）
+FUT_HIT_CATCHUP_LAST_BLOCK = 26
 FUT_STATE_FILE = "taiex_state.json"
 
 # ── 台股即時排行設定（範圍固定為 config 監控清單：7 檔個股＋7 檔 ETF）──
@@ -1334,39 +1345,25 @@ class StockMonitor:
         except Exception as e:
             logger.debug("[TAIFEX] 報價快取寫入失敗：%s", e)
 
-    def get_taiex_quotes(self) -> Dict[str, Dict]:
-        """從期交所 MIS API 取得台指期報價（各商品取成交量最大的近月契約）
-
-        回傳 {CID: {symbol,name,last,diff,diff_rate,ref,volume,date,time}}；
-        失敗的商品直接略過（容錯）。
-
-        [2026-12-18] 12/17~12/18 實測排程子程式在 09:30~11:30 整段取不到
-        報價，但同容器 Web 診斷可正常取得，判斷為 TAIFEX MIS 對長駐排程
-        請求的間歇性阻擋／cookie 問題。加入首頁預熱、逐商品退避重試，以及
-        當日成功報價快取降級；快取命中時以 self._taifex_quote_stale 標示，
-        推播會誠實標註「最近成功快照（非即時）」。
-        """
+    def _fetch_taifex_round(self, round_no: int) -> Dict[str, Dict]:
+        """單輪取得：全新 session + 首頁 cookie 預熱 + 逐商品退避重試。"""
         result: Dict[str, Dict] = {}
-        if not hasattr(self, '_taifex_diag'):
-            self._taifex_diag = []
         diag = self._taifex_diag
-        diag.clear()
-        self._taifex_quote_stale = False
-        self._taifex_quote_time = ''
-
         session = requests.Session()
         session.headers.update({
             "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
                           "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
-            "Accept": "application/json",
+            "Accept": "application/json, text/plain, */*",
             "Accept-Language": "zh-TW,zh;q=0.9",
             "Referer": TAIFEX_HOME_URL,
+            "Origin": "https://mis.taifex.com.tw",
+            "X-Requested-With": "XMLHttpRequest",
         })
         try:
             home = session.get(TAIFEX_HOME_URL, timeout=10)
-            diag.append(f"home HTTP {home.status_code} cookies={len(session.cookies)}")
+            diag.append(f"r{round_no} home HTTP {home.status_code} cookies={len(session.cookies)}")
         except Exception as e:
-            diag.append(f"home error={e}")
+            diag.append(f"r{round_no} home error={e}")
 
         for cid in FUT_CIDS:
             payload = {
@@ -1378,14 +1375,14 @@ class StockMonitor:
                 try:
                     r = session.post(TAIFEX_QUOTE_URL, json=payload, timeout=15)
                     if r.status_code != 200:
-                        diag.append(f"{cid}#{attempt + 1} HTTP {r.status_code}")
+                        diag.append(f"r{round_no} {cid}#{attempt + 1} HTTP {r.status_code}")
                         logger.warning("[TAIFEX] %s HTTP %d", cid, r.status_code)
                     else:
                         j = r.json()
                         rtcode = str(j.get('RtCode') or '')
                         ql = (j.get("RtData") or {}).get("QuoteList") or []
                         fut = [x for x in ql if str(x.get("SymbolID", "")).endswith("-F")]
-                        diag.append(f"{cid}#{attempt + 1} rtcode={rtcode} rows={len(ql)} fut={len(fut)}")
+                        diag.append(f"r{round_no} {cid}#{attempt + 1} rtcode={rtcode} rows={len(ql)} fut={len(fut)}")
                         if fut:
                             top = max(fut, key=lambda x: int(str(x.get("CTotalVolume") or 0).replace(',', '') or 0))
                             last = float(str(top.get("CLastPrice") or 0).replace(',', '') or 0)
@@ -1404,23 +1401,90 @@ class StockMonitor:
                                 logger.info("[TAIFEX] %s %s last=%s diff=%s",
                                             cid, top.get("DispCName"), last, top.get("CDiff"))
                                 break
-                            diag.append(f"{cid}#{attempt + 1} no valid price")
+                            diag.append(f"r{round_no} {cid}#{attempt + 1} no valid price")
                         else:
                             logger.warning("[TAIFEX] %s 查無期貨契約", cid)
                 except Exception as e:
                     logger.warning("[TAIFEX] %s 查詢失敗：%s", cid, e)
-                    diag.append(f"{cid}#{attempt + 1} error={e}")
+                    diag.append(f"r{round_no} {cid}#{attempt + 1} error={e}")
                 if attempt < TAIFEX_RETRY - 1:
                     time.sleep(TAIFEX_RETRY_WAIT[min(attempt, len(TAIFEX_RETRY_WAIT) - 1)])
             time.sleep(0.3)
+        return result
 
-        if result:
-            self._save_taifex_quote_cache(result)
-            return result
+    def _fetch_yahoo_twii_proxy(self) -> Dict[str, Dict]:
+        """[2026-12-24] 最終備援：Yahoo 加權指數，只供 11:30 命中比對判定方向。
+
+        成功日的共同特徵是「09:00~11:30 TAIFEX 報價連續可用」；失敗日則是
+        TAIFEX 對長駐排程子程式整段上午失效。改用不同主機的 Yahoo ^TWII，
+        以「最近收盤 vs 前一交易日收盤」判定當日方向，讓命中率統計不中斷。
+        注意：這是現貨指數、非台指期報價，只做方向比對，不計模擬損益、
+        不寫期貨快取、不建立 09:00 進場基準，且推播必須明確標示。
+        """
+        diag = self._taifex_diag
+        try:
+            r = requests.get(YAHOO_TWII_CHART_URL,
+                             headers={"User-Agent": "Mozilla/5.0"}, timeout=12)
+            res = ((r.json().get('chart') or {}).get('result') or [])
+            d = res[0] if res else {}
+            meta = d.get('meta') or {}
+            quote = ((d.get('indicators') or {}).get('quote') or [{}])[0]
+            closes = [float(c) for c in (quote.get('close') or []) if c]
+            last = float(meta.get('regularMarketPrice') or (closes[-1] if closes else 0) or 0)
+            prev = float(closes[-2]) if len(closes) >= 2 else float(meta.get('chartPreviousClose') or 0)
+            diag.append(f"yahoo ^TWII HTTP {r.status_code} last={last:.0f} prev={prev:.0f}")
+            if last <= 0 or prev <= 0:
+                return {}
+            diff = last - prev
+            return {"TXF": {
+                "symbol": "^TWII", "name": "加權指數（替代台指期方向）",
+                "last": last, "diff": diff, "diff_rate": diff / prev * 100,
+                "ref": prev, "volume": 0, "date": "", "time": "",
+                "proxy": True, "source": TAIFEX_PROXY_SOURCE,
+            }}
+        except Exception as e:
+            diag.append(f"yahoo ^TWII error={type(e).__name__}: {e}")
+            logger.warning("[TAIFEX] 加權指數替代來源失敗：%s", e)
+            return {}
+
+    def get_taiex_quotes(self) -> Dict[str, Dict]:
+        """從期交所 MIS API 取得台指期報價（各商品取成交量最大的近月契約）
+
+        回傳 {CID: {symbol,name,last,diff,diff_rate,ref,volume,date,time}}；
+        失敗的商品直接略過（容錯）。
+
+        [2026-12-18] 加入首頁預熱、逐商品退避重試與當日快取降級。
+        [2026-12-24] 比對 12/01、12/15、12/17、12/18、12/24 的失敗日與
+        12/16、12/21~12/23 的成功日：失敗日 08:00 訊號與 11:30 推播都正常，
+        唯獨 TAIFEX 對長駐排程子程式上午整段失效（12/24 直到 12:01 才建立
+        當日進場基準），而同容器 Web 診斷一次就成功。改為「整輪重建 session
+        重試 → 當日快取 → Yahoo 加權指數方向備援」三層，並以
+        _taifex_quote_source / _taifex_quote_proxy 標示來源供推播誠實註記。
+        """
+        if not hasattr(self, '_taifex_diag'):
+            self._taifex_diag = []
+        diag = self._taifex_diag
+        diag.clear()
+        self._taifex_quote_stale = False
+        self._taifex_quote_time = ''
+        self._taifex_quote_proxy = False
+        self._taifex_quote_source = ''
+
+        for rnd in range(TAIFEX_ROUND_RETRY):
+            result = self._fetch_taifex_round(rnd + 1)
+            if result:
+                self._save_taifex_quote_cache(result)
+                self._taifex_quote_source = 'taifex'
+                return result
+            if rnd < TAIFEX_ROUND_RETRY - 1:
+                wait = TAIFEX_ROUND_WAIT[min(rnd, len(TAIFEX_ROUND_WAIT) - 1)]
+                diag.append(f"round {rnd + 1} empty, retry in {wait}s")
+                time.sleep(wait)
 
         cached = self._load_taifex_quote_cache()
         if cached:
             self._taifex_quote_stale = True
+            self._taifex_quote_source = 'cache'
             try:
                 with open(TAIFEX_QUOTE_CACHE_FILE, "r", encoding="utf-8") as f:
                     self._taifex_quote_time = str(json.load(f).get('ts', ''))[11:16]
@@ -1430,8 +1494,17 @@ class StockMonitor:
             logger.warning("[TAIFEX] 即時來源失效，改用 %s 最近成功快照（%d 商品）",
                            self._taifex_quote_time or '今日', len(cached))
             return cached
-        diag.append("no live quotes and no valid cache")
-        logger.warning("[TAIFEX] 即時來源與當日快取皆無有效報價")
+
+        proxy = self._fetch_yahoo_twii_proxy()
+        if proxy:
+            self._taifex_quote_source = 'yahoo_twii'
+            self._taifex_quote_proxy = True
+            diag.append("fallback yahoo ^TWII proxy（僅方向比對，非期貨報價）")
+            logger.warning("[TAIFEX] 即時來源與當日快取皆失效，改用加權指數替代判定方向")
+            return proxy
+
+        diag.append("no live quotes, no valid cache, no proxy")
+        logger.warning("[TAIFEX] 即時來源、當日快取與替代來源皆無有效報價")
         return {}
 
     def _load_fut_state(self) -> Dict:
@@ -1540,13 +1613,31 @@ class StockMonitor:
         }
         return sim
 
+    def _hit_compare_due(self, block: int, now: datetime) -> bool:
+        """[2026-12-24] 是否該輸出 08:00 命中比對區塊。
+
+        11:30 當次必定輸出（即使無報價也要顯示失敗原因）；之後到 13:00
+        為止，只要當日尚無命中紀錄就補比對——比對 12/24 的實測：11:30
+        失效，但 12:01 排程已能成功取得報價，舊邏輯卻永遠錯過這一天。
+        """
+        if block == FUT_HIT_BLOCK:
+            return True
+        if block < FUT_HIT_BLOCK or block > FUT_HIT_CATCHUP_LAST_BLOCK:
+            return False
+        try:
+            import sentiment_index as senti_mod
+            return senti_mod.hit_pending(now.strftime('%Y-%m-%d'))
+        except Exception as e:
+            logger.warning("[TAIFEX] 補比對狀態檢查失敗：%s", e)
+            return False
+
     def _format_fut_section(self, quotes: Dict[str, Dict], now: datetime,
-                            stale: bool = False, quote_time: str = '') -> str:
+                            stale: bool = False, quote_time: str = '',
+                            catchup_time: str = '') -> str:
         """組出台指期區塊：漲跌點數＋09:30-11:30 損益試算＋11:30 命中比對。
 
-        [2026-12-18] 命中比對不再依賴「有報價才顯示整個台指期區塊」：
-        即使 TAIFEX 即時來源與當日快取皆失效，11:30 仍會輸出 08:00 訊號、
-        近期命中率與明確失敗原因，避免整段統計無聲消失。
+        [2026-12-18] 命中比對不再依賴「有報價才顯示整個台指期區塊」。
+        [2026-12-24] catchup_time 非空時為 11:30 後補比對，標註實際時間。
         """
         block = now.hour * 2 + now.minute // 30
         quotes = quotes or {}
@@ -1560,16 +1651,18 @@ class StockMonitor:
                 f"{emoji} {txf.get('name', '台指期')}：<b>{txf['last']:,.0f}</b>"
                 f"（{sign}{d:,.0f} 點 / {sign}{txf.get('diff_rate', 0):.2f}%）"
             )
-            if stale:
+            if txf.get('proxy'):
+                lines.append("　⚠️ 此為加權指數替代來源，非台指期報價（僅供方向比對）")
+            elif stale:
                 lines.append(f"　⚠️ 期交所即時來源失效，本則為 {quote_time or '今日'} "
                              "最近成功快照（非 11:30 即時）")
         else:
-            lines.append("　⚠️ 期交所即時來源與當日快取皆無有效報價")
+            lines.append("　⚠️ 期交所即時來源、當日快取與替代來源皆無有效報價")
 
         # 損益試算：09:30 ~ 11:30
         # [2026-10-22] 改為小台單一商品：多單 2 口（停損 30 點）／空單 1 口（停損 60 點）
         sim = None
-        if block in FUT_PNL_BLOCKS or block == FUT_HIT_BLOCK:
+        if block in FUT_PNL_BLOCKS or block == FUT_HIT_BLOCK or catchup_time:
             state = self._load_fut_state()
             rec = state.get(now.strftime("%Y-%m-%d"))
             sim = self._simulate_fut_pnl(rec, quotes) if rec else None
@@ -1602,13 +1695,16 @@ class StockMonitor:
                     lines.append("（今日尚無進場基準價）")
 
         # [2026-10-16] 11:30 命中比對：08:00 自訂多空評分指標 vs 台指期走勢
-        if block == FUT_HIT_BLOCK:
+        # [2026-12-24] 補比對時區塊依 _hit_compare_due 判定，一併輸出。
+        if block == FUT_HIT_BLOCK or catchup_time:
             try:
                 import sentiment_index as senti_mod
                 lines.append("")
                 lines.append(senti_mod.format_hitrate_section(
                     txf, now, sim=sim,
-                    stale=stale, quote_time=quote_time).strip("\n"))
+                    stale=stale, quote_time=quote_time,
+                    catchup_time=catchup_time,
+                    proxy_final=(block >= FUT_HIT_CATCHUP_LAST_BLOCK)).strip("\n"))
             except Exception as e:
                 logger.warning("[TAIFEX] 自訂多空評分命中比對失敗：%s", e)
                 lines.append("　⚠️ 命中比對模組異常，請查 /api/state-log")
@@ -1727,18 +1823,25 @@ class StockMonitor:
             message += "✅ 監控標的 ETF 中無跌幅超過3%\n"
 
         # 台指期區塊（漲跌點數；09:30-11:30 加損益試算；11:30 必定加命中比對）
-        # [2026-12-18] 不再以 fut_quotes 是否為空當作開關，避免 TAIFEX 暫時
-        # 失效時連 08:00 評分命中率統計一起消失。
+        # [2026-12-18] 不再以 fut_quotes 是否為空當作開關。
+        # [2026-12-24] 11:30 之後當日尚未比對者，改由 _hit_compare_due 補比對。
         fut_now = datetime.now(taipei_tz)
         fut_block = fut_now.hour * 2 + fut_now.minute // 30
-        if fut_quotes or fut_block == FUT_HIT_BLOCK:
+        hit_due = self._hit_compare_due(fut_block, fut_now)
+        # 補比對只在「真的取得報價」時觸發，避免 11:30 之後每半小時
+        # 重複推播一次「暫不比對」的無效提示。
+        catchup_time = fut_now.strftime('%H:%M') if (
+            hit_due and fut_block != FUT_HIT_BLOCK and fut_quotes) else ''
+        show_fut = bool(fut_quotes) or (hit_due and fut_block == FUT_HIT_BLOCK) or bool(catchup_time)
+        if show_fut:
             try:
                 message += self._format_fut_section(
                     fut_quotes or {}, fut_now,
-                    stale=fut_quotes_stale, quote_time=fut_quote_time)
+                    stale=fut_quotes_stale, quote_time=fut_quote_time,
+                    catchup_time=catchup_time)
             except Exception as e:
                 logger.warning(f"Futures section skipped: {e}")
-                if fut_block == FUT_HIT_BLOCK:
+                if hit_due:
                     message += ("\n🎯 <b>08:00 多空評分命中比對</b>\n"
                                 "　⚠️ 台指期區塊組裝異常，請查 /api/state-log\n")
 
@@ -1843,17 +1946,20 @@ class StockMonitor:
                     source_label = "Yahoo 延遲報價（備援）"
 
             # 台指期報價＋09:00 進場基準（獨立容錯）
-            # [2026-12-18] get_taiex_quotes 自帶首頁預熱、退避重試與當日快取降級；
-            # 快取命中時仍要讓 11:30 命中比對執行，只是明確標示非即時。
+            # [2026-12-18] get_taiex_quotes 自帶首頁預熱、退避重試與當日快取降級。
+            # [2026-12-24] 新增整輪重試與加權指數方向備援；替代來源／快取
+            # 命中時仍讓 11:30 命中比對執行，但不寫入期貨進場基準。
             fut_quotes = {}
             fut_stale = False
             fut_time = ''
+            fut_proxy = False
             try:
                 taipei_tz = pytz.timezone('Asia/Taipei')
                 fut_quotes = self.get_taiex_quotes()
                 fut_stale = bool(getattr(self, '_taifex_quote_stale', False))
                 fut_time = str(getattr(self, '_taifex_quote_time', '') or '')
-                if fut_quotes and not fut_stale:
+                fut_proxy = bool(getattr(self, '_taifex_quote_proxy', False))
+                if fut_quotes and not fut_stale and not fut_proxy:
                     self._update_fut_baseline(fut_quotes, datetime.now(taipei_tz))
             except Exception as e:
                 logger.warning(f"TAIFEX quotes failed, skip futures section: {e}")

@@ -1139,8 +1139,8 @@ def tasks_view():
       <div class="mb-2"><span class="source-tag">Yahoo Finance</span> <span class="source-tag">TradingView 經濟行事曆</span> <span class="source-tag">證交所 FMTQIK</span> <span class="filter-tag">第 1~6 項各 5/10/15 分</span> <span class="filter-tag">第 7 項 −10/0/+10 分</span> <span class="filter-tag">合計 20~100 分</span></div>
       <div><small class="text-muted">七項指標：</small> ① 最新費半表現（費城半導體指數 ^SOX 單日漲跌幅：漲&gt;3% 15分／跌&gt;3% 5分／其間 10分，2026-12-02 起門檻 3%；2026-11-06 起取代美股前 20 大）&bull; ② 美國 CPI（實際 vs 預期）&bull; ③ 美國非農就業（實際 vs 預期）&bull; ④ 國際油價（Brent 布蘭特單日漲跌 ±3%）&bull; ⑤ 前一日台股（加權指數漲跌點數）&bull; ⑥ NVDA 收盤表現（單日漲跌幅：漲&gt;3% 15分／跌&gt;3% 5分／其間 10分，2026-11-20 新增）&bull; ⑦ 費半盤後交易（盤後漲跌幅：漲&gt;3% +10分／跌&gt;3% −10分／其餘 0分，2026-12-02 起雙向計分；2026-12-01 新增）</div>
       <div><small class="text-muted">判定：</small> 合計 &gt; 60 分 → 建議做多 🔴；&lt; 50 分 → 建議做空 🟢；50 ~ 60 分 → 觀望 ⚪（判定門檻維持原始標準 &gt;60／&lt;50，不隨項數調整）</div>
-      <div><small class="text-muted">比對：</small> 11:30 台股推播以台指期（TXF 對昨結算）比對方向命中率並累計近 10 次勝率；<b>2026-12-18 修正</b>：命中比對不再依附於台指期報價區塊，即使期交所即時來源失效仍會輸出 08:00 訊號、近期命中率與明確原因；期交所 MIS 改為首頁 cookie 預熱＋逐商品退避重試，並有當日最近成功快照降級（快取時標註「非即時」）</div>
-      <div><small class="text-muted">診斷：</small> <code>/api/sentiment-test</code> &bull; <code>/api/state-log</code> &bull; <code>/api/fut-pnl-test</code>（含 <code>taifex_diag</code>／<code>quote_stale</code>）</div>
+      <div><small class="text-muted">比對：</small> 11:30 台股推播以台指期（TXF 對昨結算）比對方向命中率並累計近 10 次勝率；<b>2026-12-18 修正</b>：命中比對不再依附於台指期報價區塊，即使期交所即時來源失效仍會輸出 08:00 訊號、近期命中率與明確原因；<b>2026-12-24 修正</b>：比對成功/失敗日實測後改為三層來源「整輪重建 session 重試 → 當日快取 → Yahoo ^TWII 加權指數方向備援（明確標示替代、不計模擬損益）」，並新增 11:30~13:00 補比對窗口，當日尚無命中紀錄時於後續排程補做並標註實際時間（替代來源僅供方向參考、不鎖死統計，13:00 最後窗口仍無台指期報價才正式記入）；同日已有紀錄則回傳既有結果，避免重複比對數字不一致</div>
+      <div><small class="text-muted">診斷：</small> <code>/api/sentiment-test</code> &bull; <code>/api/state-log</code> &bull; <code>/api/fut-pnl-test</code>（含 <code>taifex_diag</code>／<code>quote_stale</code>／<code>quote_source</code>／<code>quote_proxy</code>／<code>hit_pending</code>）</div>
     </div>
   </div>
 </div>
@@ -1468,6 +1468,8 @@ def api_fut_pnl_test():
 
     回傳 09:00 進場基準、當日取樣高低點，以及依使用者規格計算的多空模擬損益：
     多單 2 口停損 30 點／空單 1 口停損 60 點（小台每點 50 元）。
+    [2026-12-24] 另回傳報價來源（taifex/cache/yahoo_twii）、是否為替代來源、
+    當日是否仍待命中比對與補比對窗口，用於查 11:30 統計漏日。
     """
     try:
         import stock_monitor as sm_mod
@@ -1477,6 +1479,11 @@ def api_fut_pnl_test():
         today = _dt.now().strftime('%Y-%m-%d')
         rec = (mon._load_fut_state() or {}).get(today)
         sim = mon._simulate_fut_pnl(rec, quotes) if rec else None
+        try:
+            import sentiment_index as senti_mod
+            pending = senti_mod.hit_pending(today)
+        except Exception:
+            pending = None
         return jsonify({
             "date": today,
             "spec": {
@@ -1495,6 +1502,12 @@ def api_fut_pnl_test():
             "quote_stale": bool(getattr(mon, '_taifex_quote_stale', False)),
             "quote_cache_time": getattr(mon, '_taifex_quote_time', ''),
             "quote_cache_count": len(mon._load_taifex_quote_cache()),
+            # [2026-12-24] 11:30 命中比對的三層來源與補比對狀態
+            "quote_source": getattr(mon, '_taifex_quote_source', ''),
+            "quote_proxy": bool(getattr(mon, '_taifex_quote_proxy', False)),
+            "hit_pending": pending,
+            "hit_catchup_window": (f"{sm_mod.FUT_HIT_BLOCK // 2:02d}:30 ~ "
+                                   f"{sm_mod.FUT_HIT_CATCHUP_LAST_BLOCK // 2:02d}:00"),
             "state": rec,
             "sim": sim,
         })

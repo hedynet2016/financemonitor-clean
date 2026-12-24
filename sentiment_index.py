@@ -801,13 +801,29 @@ def record_hit(date_str: str, ref: float, last: float,
     if rec is None:
         return None
     st = load_state(path)
-    if not any(h.get('date') == date_str for h in st['history']):
-        rec = dict(rec)
-        rec['recorded_at'] = now_tpe().strftime('%Y-%m-%d %H:%M')
-        st['history'].append(rec)
-        save_state(st, path)
-        _persist_push('11:30 hit', path)
+    existing = next((h for h in st['history'] if h.get('date') == date_str), None)
+    # [2026-12-24] 同日已有紀錄時回傳「既有紀錄」，避免 11:30 後的補比對
+    # 用不同時點報價重算出與歷史不一致的命中結果。
+    if existing:
+        return existing
+    rec = dict(rec)
+    rec['recorded_at'] = now_tpe().strftime('%Y-%m-%d %H:%M')
+    st['history'].append(rec)
+    save_state(st, path)
+    _persist_push('11:30 hit', path)
     return rec
+
+
+def hit_pending(date_str: str, path: Optional[str] = None) -> bool:
+    """[2026-12-24] 當日是否仍需要（補）命中比對。
+
+    條件：有 08:00 訊號、且 history 尚無當日紀錄。供 11:30 之後的排程
+    判斷是否補做比對，避免 11:30 取不到報價就永久漏掉一天統計。
+    """
+    st = load_state(path)
+    if not (st.get('signals') or {}).get(date_str):
+        return False
+    return not any(h.get('date') == date_str for h in (st.get('history') or []))
 
 
 def hit_stats(n: int = HIT_STATS_N, path: Optional[str] = None) -> Dict:
@@ -943,16 +959,22 @@ def _hit_stats_lines() -> List[str]:
 
 def format_hitrate_section(taifex: Dict, run_time: Optional[datetime] = None,
                            sim: Optional[Dict] = None,
-                           stale: bool = False, quote_time: str = '') -> str:
+                           stale: bool = False, quote_time: str = '',
+                           catchup_time: str = '',
+                           proxy_final: bool = False) -> str:
     """以台指期（TXF）漲跌比對 08:00 建議方向
 
     Args:
         taifex: stock_monitor.get_taiex_quotes() 取得的 TXF 報價
-                {symbol,name,last,diff,diff_rate,ref,volume,date,time}
+                {symbol,name,last,diff,diff_rate,ref,volume,date,time}；
+                [2026-12-24] 可能為 Yahoo ^TWII 替代報價（proxy=True）
         sim:    stock_monitor._simulate_fut_pnl() 的模擬結果（含停損規格）；
                 [2026-10-22] 有傳入時，模擬損益改以 09:00 進場價與停損計算
         stale:  [2026-12-18] 台指期是否改用當日最近成功快照（非即時）
         quote_time: 快取時間（HH:MM），stale=True 時用於誠實標示比對基準
+        catchup_time: [2026-12-24] 非空表示 11:30 當次未取得報價、於 HH:MM 補比對
+        proxy_final:  [2026-12-24] 替代來源是否可寫入正式命中紀錄。False 時只顯示
+                      方向參考、不鎖死統計，保留後續真實台指期報價補比對的機會
     """
     run_time = run_time or now_tpe()
     date_str = run_time.strftime('%Y-%m-%d')
@@ -969,16 +991,36 @@ def format_hitrate_section(taifex: Dict, run_time: Optional[datetime] = None,
         lines.extend(_hit_stats_lines())
         return "\n".join(lines) + "\n"
 
+    proxy = bool(taifex.get('proxy'))
     ref = taifex.get('ref') or 0
     last = taifex.get('last')
     if ref <= 0:
         ref = last - (taifex.get('diff') or 0)
-    rec = record_hit(date_str, ref, last, sim=sim)
+    # 替代來源無期貨報價 → 傳入空 side 讓 evaluate_signal 不計算模擬損益，
+    # 避免把加權指數點數誤當成期貨點數換算金額。
+    sim_for_hit = {"entry": None, "long": {}, "short": {}} if proxy else sim
+    if proxy and not proxy_final:
+        rec = evaluate_signal(date_str, ref, last, sim=sim_for_hit)
+    else:
+        rec = record_hit(date_str, ref, last, sim=sim_for_hit)
     direction = sig.get('direction')
-    stamp = f"{quote_time or '今日'} 快照" if stale else "11:30"
+    if stale:
+        stamp = f"{quote_time or '今日'} 快照"
+    elif catchup_time:
+        stamp = f"{catchup_time} 補比對"
+    else:
+        stamp = "11:30"
     lines.append(f"　📊 08:00 評分 <b>{sig.get('total')} 分</b> → 建議 <b>{direction}</b>")
+    if catchup_time:
+        lines.append(f"　🕐 11:30 未取得報價，本則於 {catchup_time} <b>補比對</b>（非 11:30 時點）")
     if stale:
         lines.append(f"　⚠️ 期交所即時來源失效，本則以 {stamp}比對（非 11:30 即時價）")
+    if proxy:
+        src = taifex.get('source') or '加權指數替代來源'
+        lines.append(f"　⚠️ 期交所無有效報價，本則以 {src} 判定方向；"
+                     "現貨指數非台指期，僅供命中統計、不計模擬損益")
+        if not proxy_final:
+            lines.append("　📌 替代來源僅供參考，暫不列入命中率；後續排程取得台指期報價將補比對")
     lines.append(f"　基準：昨結算 {ref:,.0f} → {stamp} <b>{last:,.0f}</b>"
                  f"（{last - ref:+,.0f} 點）")
     if rec and rec.get('hit') is True:
