@@ -2199,6 +2199,26 @@
       "stopped": null,
       "sim_mode": "stop_loss",
       "recorded_at": "2026-12-23 11:31"
+    },
+    {
+      "date": "2026-12-25",
+      "total": 60,
+      "direction": "觀望",
+      "ref": 37271.12890625,
+      "last": 38040.02,
+      "diff": 768.8910937499968,
+      "hit": null,
+      "pnl": null,
+      "entry": null,
+      "entry_time": null,
+      "hi": null,
+      "lo": null,
+      "stop": null,
+      "stop_pts": null,
+      "qty": null,
+      "stopped": null,
+      "sim_mode": "stop_loss",
+      "recorded_at": "2026-12-25 13:01"
     }
   ]
 }
