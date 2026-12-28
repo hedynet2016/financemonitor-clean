@@ -1,49 +1,5 @@
 {
   "signals": {
-    "2026-11-26": {
-      "date": "2026-11-26",
-      "run_time": "2026-11-26 08:08",
-      "total": 50,
-      "direction": "做空",
-      "items": [
-        {
-          "key": "us",
-          "name": "最新費半表現",
-          "score": 10,
-          "why": "費半指數漲跌 -0.65%（±5% 之間）"
-        },
-        {
-          "key": "cpi",
-          "name": "最新美國 CPI",
-          "score": 5,
-          "why": "超出市場預期"
-        },
-        {
-          "key": "nfp",
-          "name": "最新美國非農就業",
-          "score": 5,
-          "why": "超出市場預期"
-        },
-        {
-          "key": "oil",
-          "name": "最新國際油價（Brent 布蘭特）",
-          "score": 10,
-          "why": "Brent 布蘭特單日漲跌 -0.80%（未達 ±3%）"
-        },
-        {
-          "key": "tw",
-          "name": "前一日台股表現",
-          "score": 15,
-          "why": "加權指數跌 1,927 點（跌逾 500 點）"
-        },
-        {
-          "key": "nvda",
-          "name": "最新 NVDA 收盤表現",
-          "score": 5,
-          "why": "NVDA 跌 -3.91%（跌逾 3%）"
-        }
-      ]
-    },
     "2026-11-27": {
       "date": "2026-11-27",
       "run_time": "2026-11-27 08:08",
@@ -1469,6 +1425,56 @@
           "why": "無法取得費半盤後資料（歸為「其餘」，0 分）"
         }
       ]
+    },
+    "2026-12-28": {
+      "date": "2026-12-28",
+      "run_time": "2026-12-28 08:07",
+      "total": 60,
+      "direction": "觀望",
+      "items": [
+        {
+          "key": "us",
+          "name": "最新費半表現",
+          "score": 10,
+          "why": "費半指數漲跌 -0.90%（±3% 之間）"
+        },
+        {
+          "key": "cpi",
+          "name": "最新美國 CPI",
+          "score": 5,
+          "why": "超出市場預期"
+        },
+        {
+          "key": "nfp",
+          "name": "最新美國非農就業",
+          "score": 15,
+          "why": "低於市場預期"
+        },
+        {
+          "key": "oil",
+          "name": "最新國際油價（Brent 布蘭特）",
+          "score": 15,
+          "why": "Brent 布蘭特單日跌 -3.72%（跌逾 3%）"
+        },
+        {
+          "key": "tw",
+          "name": "前一日台股表現",
+          "score": 5,
+          "why": "加權指數漲 769 點（漲逾 500 點）"
+        },
+        {
+          "key": "nvda",
+          "name": "最新 NVDA 收盤表現",
+          "score": 10,
+          "why": "NVDA 漲跌 +0.72%（±3% 之間）"
+        },
+        {
+          "key": "sox_post",
+          "name": "最新費半盤後交易",
+          "score": 0,
+          "why": "無法取得費半盤後資料（歸為「其餘」，0 分）"
+        }
+      ]
     }
   },
   "history": [
@@ -2231,6 +2237,26 @@
       "stopped": null,
       "sim_mode": "stop_loss",
       "recorded_at": "2026-12-25 13:01"
+    },
+    {
+      "date": "2026-12-28",
+      "total": 60,
+      "direction": "觀望",
+      "ref": 38287.0,
+      "last": 37993.0,
+      "diff": -294.0,
+      "hit": null,
+      "pnl": null,
+      "entry": 37874.0,
+      "entry_time": "09:00",
+      "hi": 38040.0,
+      "lo": 37408.0,
+      "stop": null,
+      "stop_pts": null,
+      "qty": null,
+      "stopped": null,
+      "sim_mode": "stop_loss",
+      "recorded_at": "2026-12-28 11:31"
     }
   ]
 }
