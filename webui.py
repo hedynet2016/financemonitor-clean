@@ -514,7 +514,7 @@ def dashboard():
   <div class="card-header"><i class="bi bi-info-circle me-2"></i>系統資訊</div>
   <div class="card-body">
     <table class="table table-dark table-borderless mb-0">
-      <tr><td class="text-muted" style="width:200px">排程模式</td><td>每半小時 股市監控（台股時段含台指期）+ 07:00 早鳥新聞（熱門財經／美股財報／投資熱門話題／費半表現）+ 08:00 財經主推播（VIP／IPO／AI 動能＋公司債＋CDS／經濟指標／財經行事曆／自訂多空評分指標）+ 14:00 活動 + 16:00 商品追蹤（雅虎拍賣 固定賣場＋雙北同類店家）+ 09:00 自動備份</td></tr>
+      <tr><td class="text-muted" style="width:200px">排程模式</td><td>每半小時 股市監控（台股時段含台指期）+ 07:00 早鳥新聞（熱門財經／美股財報／投資熱門話題／費半表現／規模前三大 ETF 換股與前十大持股異動）+ 08:00 財經主推播（VIP／IPO／AI 動能＋公司債＋CDS／經濟指標／財經行事曆／自訂多空評分指標）+ 14:00 活動 + 16:00 商品追蹤（雅虎拍賣 固定賣場＋雙北同類店家）+ 09:00 自動備份</td></tr>
       <tr><td class="text-muted">推送管道</td><td>Telegram Bot + Discord Webhook</td></tr>
       <tr><td class="text-muted">Python</td><td>{{py_version}}</td></tr>
       <tr><td class="text-muted">工作目錄</td><td>{{work_dir}}</td></tr>
@@ -957,6 +957,19 @@ def tasks_view():
         product_max_items = 30
         product_locations = ["台北市", "新北市"]
         product_cats = ["23336", "2092042954", "2092077887", "2092101502", "2092107360"]
+    # [2026-12-29] 07:00 新增「規模前三大 ETF 換股／前十大持股異動」區塊
+    try:
+        import etf_holdings_monitor as _eh
+        etf_us = [f"{x['symbol']} {x['name']}" for x in _eh.US_TOP_ETFS]
+        etf_tw = [f"{x['symbol'].replace('.TW', '')} {x['name']}"
+                  for x in _eh.TW_TOP_ETF_FALLBACK]
+        etf_change_min = _eh.WEIGHT_CHANGE_MIN
+        etf_state_file = _eh.STATE_FILE
+    except Exception:
+        etf_us = ["SPY State Street SPDR S&P 500 ETF", "VOO Vanguard S&P 500 ETF",
+                  "IVV iShares Core S&P 500 ETF"]
+        etf_tw = ["0050 元大台灣50", "0056 元大高股息", "00878 國泰永續高股息"]
+        etf_change_min, etf_state_file = 0.05, "etf_holdings_state.json"
 
     body = f"""\
 <h4 class="mb-3"><i class="bi bi-list-check me-2"></i>推播任務總覽</h4>
@@ -965,7 +978,7 @@ def tasks_view():
   <div class="card-header"><i class="bi bi-clock me-2"></i>排程</div>
   <div class="card-body">
     <table class="table table-dark table-borderless mb-0">
-      <tr><td class="text-muted" style="width:200px">每日早鳥推播</td><td><b>{morning_hour:02d}:00 台北時間</b> — 熱門財經新聞／美股財報公布／投資熱門話題／費半表現（SOX 指數＋成分股漲跌幅前五名，2026-11-06 啟用）</td></tr>
+      <tr><td class="text-muted" style="width:200px">每日早鳥推播</td><td><b>{morning_hour:02d}:00 台北時間</b> — 熱門財經新聞／美股財報公布／投資熱門話題／費半表現（SOX 指數＋成分股漲跌幅前五名，2026-11-06 啟用）／台股與美股規模前三大 ETF 換股與前十大持股異動（2026-12-29 啟用）</td></tr>
       <tr><td class="text-muted">每日主推播</td><td><b>{news_hour:02d}:00 台北時間</b> — VIP交易/IPO/AI動能（含公司債＋CDS）/經濟指標/財經行事曆/自訂多空評分指標（卡片左側為各區塊啟用日期；台指期多空指標已於 2026-11-02 移除）</td></tr>
       <tr><td class="text-muted">每日活動推播</td><td><b>{events_hour:02d}:00 台北時間</b> — ICT/AI 活動（2026-06-25 啟用，未來 {ICT_EVENT_MAX_AGE_DAYS} 天、連續推播 {ICT_EVENT_DEDUP_DAYS} 天後去重）；過濾關鍵字：{", ".join(ICT_EVENT_KEYWORDS)}（詳見下方「過濾關鍵字」專區）</td></tr>
       <tr><td class="text-muted">每日商品追蹤</td><td><b>16:00 台北時間</b> — 雅虎拍賣商品監控（{len(product_keywords)} 關鍵字：{", ".join(product_keywords)}；價格 ${product_min:,}~${product_max:,}，排除「NG」，刊登 {product_listing_days} 天內，上限 {product_max_items} 筆）<br>　① 固定賣場 3 家：{" / ".join(product_shops)}<br>　② 雙北地區同類店家：{"・".join(product_locations)}「店鋪型 3C 賣家」（與點子3C同類），條件與固定賣場完全相同，自動納入新店家</td></tr>
@@ -1103,6 +1116,22 @@ def tasks_view():
       <div class="mb-2"><span class="source-tag">Yahoo Finance（yfinance）</span> <span class="filter-tag">SOX 成分股 30 檔</span> <span class="filter-tag">收盤價（美東）</span></div>
       <div><small class="text-muted">內容：</small> 指數收盤點數・漲跌點數與漲跌幅 ＋ 成分股漲幅前五名與跌幅前五名（個股股價與日漲跌幅）</div>
       <div><small class="text-muted">時段：</small> 07:00 早鳥推播（台北時間）</div>
+    </div>
+  </div>
+</div>
+
+<div class="block-card">
+  <div class="d-flex align-items-start gap-3">
+    <span class="block-date">📅 2026-12-29</span>
+    <div class="flex-grow-1">
+      <div class="fw-bold mb-1">台股與美股規模前三大 ETF｜換股與前十大持股異動</div>
+      <div class="mb-2"><span class="source-tag">Yahoo 奇摩股市</span> <span class="source-tag">StockAnalysis.com</span> <span class="filter-tag">免 API key</span> <span class="filter-tag">前十大持股</span> <span class="filter-tag">每日快照比對</span> <span class="filter-tag">權重異動 ≥ {etf_change_min} 百分點</span></div>
+      <div><small class="text-muted">台股（依資產規模排名每日動態取前三）：</small> {" &bull; ".join(etf_tw)}（排名失效時以此備援）</div>
+      <div><small class="text-muted">美股（AUM 前三大）：</small> {" &bull; ".join(etf_us)}</div>
+      <div><small class="text-muted">換股判定：</small> 每日快照 vs 上次揭露資料，列出前十大持股範圍內 🆕 新進／⏏ 退出／▲▼ 權重變動；台股前十大持股為投信定期揭露（多為月更），美股持倉每日更新，資料未更新時如實顯示「本次無異動」</div>
+      <div><small class="text-muted">時段：</small> 07:00 早鳥推播（台北時間）</div>
+      <div><small class="text-muted">狀態：</small> 快照存於 <code>{etf_state_file}</code>，經 <code>state_persist</code> 同步 GitHub 跨部署保留；僅在揭露內容變動時更新，補發／重跑不洗掉當次異動</div>
+      <div><small class="text-muted">診斷：</small> <code>/api/etf-holdings-test</code>（唯讀比對，不更新快照）</div>
     </div>
   </div>
 </div>
@@ -1510,6 +1539,33 @@ def api_fut_pnl_test():
                                    f"{sm_mod.FUT_HIT_CATCHUP_LAST_BLOCK // 2:02d}:00"),
             "state": rec,
             "sim": sim,
+        })
+    except Exception as e:
+        return jsonify({"error": str(e)}), 500
+
+
+@app.route("/api/etf-holdings-test")
+def api_etf_holdings_test():
+    """[2026-12-29] 規模前三大 ETF 換股／前十大持股異動診斷。
+
+    唯讀比對（write_state=False），不會更新每日快照，避免白天打診斷
+    就把 07:00 應呈現的當次異動洗掉。
+    """
+    try:
+        import etf_holdings_monitor as eh
+        rep = eh.build_etf_report(write_state=False)
+        funds = [{
+            "market": f['market'], "symbol": f['symbol'], "name": f['name'],
+            "assets": f.get('assets'), "data_date": f.get('data_date'),
+            "total_holdings": f.get('total_holdings'),
+            "scope": f.get('scope'), "source": f.get('source'),
+            "holdings": f['holdings'][:eh.TOP_HOLDINGS_N],
+            "diff": f.get('diff'),
+        } for f in (rep.get('funds') or [])]
+        return jsonify({
+            "date": rep.get('date'), "generated_at": rep.get('generated_at'),
+            "funds": funds, "debug": rep.get('debug'),
+            "section": eh.format_etf_holdings_section(rep),
         })
     except Exception as e:
         return jsonify({"error": str(e)}), 500
@@ -2380,6 +2436,9 @@ def start_scheduler():
         import state_persist
         _rs = state_persist.restore()
         logger.info("State restore: %s", _rs)
+        # [2026-12-29] ETF 每日快照（自訂 funds 結構，不走 merge_states）
+        _er = state_persist.restore_generic('etf_holdings_state.json')
+        logger.info("ETF holdings state restore: %s", _er)
     except Exception as e:
         logger.warning("State restore skipped: %s", e)
 

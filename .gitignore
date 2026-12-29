@@ -36,6 +36,8 @@ monitor_state.json
 backup/
 *.bak
 taiex_state.json
+taiex_quote_cache.json
 tw_universe.json
 sentiment_index_state.json
+etf_holdings_state.json
 ai_bond_cache.json

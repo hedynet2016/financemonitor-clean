@@ -425,6 +425,41 @@ def restore(name: str = 'sentiment_index_state.json',
             'local_history': before, 'merged_history': after, 'changed': changed}
 
 
+def restore_generic(name: str, path: Optional[str] = None) -> Dict:
+    """[2026-12-29] 還原非 sentiment 結構的狀態檔（整檔、本機優先）。
+
+    restore() 的 merge_states 只認 signals/history，會把 ETF 快照的 funds
+    清掉；此函式改為「本機已有效資料就不動，否則整檔取回」，供
+    etf_holdings_state.json 這類自訂結構使用。
+    """
+    p = path or name
+    if not _eligible(p):
+        return {'ok': False, 'reason': 'not_eligible'}
+    if os.path.exists(p):
+        try:
+            if json.load(open(p, encoding='utf-8')):
+                return {'ok': True, 'reason': 'local_exists'}
+        except Exception:
+            pass
+    st, msg = _download_raw(name)
+    if st is None and available():
+        st, msg = _download_repo(name)
+        if st is None:
+            st, msg = _download_gist(name)
+    if not isinstance(st, dict):
+        return {'ok': False, 'reason': msg}
+    try:
+        tmp = f'{p}.tmp'
+        with open(tmp, 'w', encoding='utf-8', newline='') as f:
+            json.dump(st, f, ensure_ascii=False, indent=2)
+        os.replace(tmp, p)
+    except Exception as e:
+        return {'ok': False, 'reason': f'write_fail: {e}'}
+    logger.info('[state-persist] 還原 %s（%s）：%d 筆 fund 快照',
+                name, msg, len((st.get('funds') or {})))
+    return {'ok': True, 'backend': msg, 'funds': len((st.get('funds') or {}))}
+
+
 def push_async(path: str, name: Optional[str] = None, reason: str = '',
                dedupe_secs: int = 60) -> bool:
     """背景上傳（不阻塞推播流程）；同內容於 dedupe_secs 內不重複上傳"""
