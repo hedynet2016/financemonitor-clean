@@ -1643,6 +1643,16 @@ class StockMonitor:
         quotes = quotes or {}
         txf = quotes.get("TXF") or quotes.get("MXF") or quotes.get("TMF") or {}
         lines = ["", "=" * 35, "📌 <b>台指期</b>"]
+        # [2026-12-31] 每則台股推播皆標示台指期來源，與證交所 MIS 警示區隔
+        if not txf:
+            _src_txt = "無有效報價"
+        elif txf.get('proxy'):
+            _src_txt = "加權指數替代來源（非台指期）"
+        elif stale:
+            _src_txt = f"當日 {quote_time or '今日'} 快照（非即時）"
+        else:
+            _src_txt = "期交所 TAIFEX MIS 即時"
+        lines.append(f"　📡 來源：{_src_txt}")
         if txf:
             d = txf.get("diff", 0)
             sign = "+" if d >= 0 else ""
@@ -1740,9 +1750,15 @@ class StockMonitor:
 
 """
         if not is_realtime:
+            # [2026-12-31] 明確標示影響範圍：證交所 MIS（個股／ETF 即時排行）與
+            # 期交所 TAIFEX（台指期、11:30 命中比對）是兩套獨立來源，過去此警示
+            # 容易被誤讀成「11:30 比對也取不到即時價」。
             message += (
                 f"⚠️ <b>證交所 MIS 即時來源暫時失效</b>，本則改用"
-                f"（{label}），數值可能與即時盤勢不同，僅供參考\n\n"
+                f"（{label}），數值可能與即時盤勢不同，僅供參考\n"
+                "　📌 此警示僅影響上方「個股／ETF 即時排行」；下方台指期與 "
+                "11:30 多空評分命中比對採<b>期交所 TAIFEX</b> 獨立來源，"
+                "實際來源標示於比對區塊\n\n"
             )
 
         def _tw_code(item: Dict) -> str:

@@ -795,8 +795,14 @@ def evaluate_signal(date_str: str, ref: float, last: float,
 
 def record_hit(date_str: str, ref: float, last: float,
                path: Optional[str] = None,
-               sim: Optional[Dict] = None) -> Optional[Dict]:
-    """11:30 比對並寫入命中歷史（同一日僅記錄第一次，回傳本次計算結果）"""
+               sim: Optional[Dict] = None,
+               quote_meta: Optional[Dict] = None) -> Optional[Dict]:
+    """11:30 比對並寫入命中歷史（同一日僅記錄第一次，回傳本次計算結果）
+
+    [2026-12-31] quote_meta 記錄當次比對的報價來源（taifex/cache/yahoo_twii）、
+    是否為快照、快取時間與補比對時間。過去 history 只存數字，事後無法判斷
+    某天究竟用即時價還是降級來源，查「比對是否失效」只能靠間接推論。
+    """
     rec = evaluate_signal(date_str, ref, last, path, sim=sim)
     if rec is None:
         return None
@@ -807,6 +813,8 @@ def record_hit(date_str: str, ref: float, last: float,
     if existing:
         return existing
     rec = dict(rec)
+    if quote_meta:
+        rec.update({k: v for k, v in quote_meta.items() if v is not None})
     rec['recorded_at'] = now_tpe().strftime('%Y-%m-%d %H:%M')
     st['history'].append(rec)
     save_state(st, path)
@@ -987,6 +995,7 @@ def format_hitrate_section(taifex: Dict, run_time: Optional[datetime] = None,
 
     if not taifex or taifex.get('last') is None:
         lines.append(f"　📊 08:00 評分 {sig.get('total')} 分 → 建議 {sig.get('direction')}")
+        lines.append("　📡 比對來源：期交所 TAIFEX／當日快取／替代來源皆無有效報價")
         lines.append("　⚠️ 無法取得台指期報價，暫不比對（不列入今日命中率）")
         lines.extend(_hit_stats_lines())
         return "\n".join(lines) + "\n"
@@ -999,10 +1008,19 @@ def format_hitrate_section(taifex: Dict, run_time: Optional[datetime] = None,
     # 替代來源無期貨報價 → 傳入空 side 讓 evaluate_signal 不計算模擬損益，
     # 避免把加權指數點數誤當成期貨點數換算金額。
     sim_for_hit = {"entry": None, "long": {}, "short": {}} if proxy else sim
+    # [2026-12-31] 記錄當次比對來源，並在推播中明確標示，避免與
+    # 「證交所 MIS 即時來源失效」（個股／ETF 排行）的警示混淆。
+    src = taifex.get('source') or '加權指數替代來源'
+    quote_meta = {
+        'quote_source': 'yahoo_twii' if proxy else ('cache' if stale else 'taifex'),
+        'quote_stale': bool(stale),
+        'quote_time': quote_time or '',
+        'catchup_time': catchup_time or '',
+    }
     if proxy and not proxy_final:
         rec = evaluate_signal(date_str, ref, last, sim=sim_for_hit)
     else:
-        rec = record_hit(date_str, ref, last, sim=sim_for_hit)
+        rec = record_hit(date_str, ref, last, sim=sim_for_hit, quote_meta=quote_meta)
     direction = sig.get('direction')
     if stale:
         stamp = f"{quote_time or '今日'} 快照"
@@ -1010,13 +1028,21 @@ def format_hitrate_section(taifex: Dict, run_time: Optional[datetime] = None,
         stamp = f"{catchup_time} 補比對"
     else:
         stamp = "11:30"
+    if proxy:
+        source_line = f"{src}（加權指數替代，非台指期）"
+    elif stale:
+        source_line = f"期交所 TAIFEX 當日 {quote_time or '今日'} 快照"
+    elif catchup_time:
+        source_line = f"期交所 TAIFEX 即時（{catchup_time} 補比對）"
+    else:
+        source_line = "期交所 TAIFEX MIS 即時（11:30）"
     lines.append(f"　📊 08:00 評分 <b>{sig.get('total')} 分</b> → 建議 <b>{direction}</b>")
+    lines.append(f"　📡 比對來源：{source_line}")
     if catchup_time:
         lines.append(f"　🕐 11:30 未取得報價，本則於 {catchup_time} <b>補比對</b>（非 11:30 時點）")
     if stale:
         lines.append(f"　⚠️ 期交所即時來源失效，本則以 {stamp}比對（非 11:30 即時價）")
     if proxy:
-        src = taifex.get('source') or '加權指數替代來源'
         lines.append(f"　⚠️ 期交所無有效報價，本則以 {src} 判定方向；"
                      "現貨指數非台指期，僅供命中統計、不計模擬損益")
         if not proxy_final:
